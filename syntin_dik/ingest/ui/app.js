@@ -7,6 +7,13 @@ const statusBanner = document.getElementById("status-banner");
 const legendRecipes = document.getElementById("legend-recipes");
 const recipeFilters = document.getElementById("recipe-filters");
 const tenantFilters = document.getElementById("tenant-filters");
+const assetToggle = document.getElementById("toggle-assets");
+const assetSelect = document.getElementById("asset-select");
+const assetInfo = document.getElementById("asset-summary");
+const assetTabs = document.getElementById("asset-tabs");
+const assetTabButtons = document.getElementById("asset-tab-buttons");
+const assetTabContent = document.getElementById("asset-tab-content");
+const assetCanvas = document.getElementById("asset-canvas");
 
 const populateButton = document.getElementById("populate-demo");
 const resetButton = document.getElementById("reset-state");
@@ -29,8 +36,14 @@ let availableRecipes = new Set();
 let activeRecipes = new Set();
 let availableTenants = new Set();
 let activeTenants = new Set();
+let showAssetNodes = true;
 let highlightedNodeId = null;
 let highlightedAssetId = null;
+let zoomHandler = null;
+let svgRoot = null;
+let zoomContainer = null;
+let currentDimensions = { width: 900, height: 600 };
+let selectedAssetId = "";
 
 function setStatus(message, type = "info") {
   if (!message) {
@@ -51,6 +64,28 @@ function setActiveView(name) {
   document.querySelectorAll(".view").forEach((section) => {
     section.classList.toggle("active", section.id === `${name}-view`);
   });
+
+  if (name === "asset" && selectedAssetId) {
+    renderAssetSubgraph(selectedAssetId);
+  }
+}
+
+function zoomBy(factor) {
+  if (!svgRoot || !zoomHandler) {
+    return;
+  }
+  const { width, height } = currentDimensions;
+  svgRoot
+    .transition()
+    .duration(200)
+    .call(zoomHandler.scaleBy, factor, [width / 2, height / 2]);
+}
+
+function resetZoom() {
+  if (!svgRoot || !zoomHandler) {
+    return;
+  }
+  svgRoot.transition().duration(250).call(zoomHandler.transform, d3Instance.zoomIdentity);
 }
 
 async function fetchSummary() {
@@ -105,6 +140,9 @@ function formatRecipeLabel(recipe) {
 
 function colorForRecipe(recipe) {
   const key = toRecipeKey(recipe);
+  if (!key) {
+    return "#94a3b8";
+  }
   return recipeColors[key] || "#94a3b8";
 }
 
@@ -131,6 +169,12 @@ function renderTenants(tenants = []) {
             <td>${jsonBlock(record.normalized_payload || {})}</td>
             <td>${jsonBlock(record.dik_map || {})}</td>
             <td>${Object.keys(targets).length ? jsonBlock(targets) : "—"}</td>
+            <td>${renderBehaviors(record.behaviors || [])}</td>
+            <td>
+              <button type="button" class="person-graph" data-tenant="${tenant.tenant_id}" data-link="${record.link_target || ""}">
+                Explore
+              </button>
+            </td>
           </tr>
         `;
       })
@@ -154,16 +198,49 @@ function renderTenants(tenants = []) {
                 <th>Normalized Payload</th>
                 <th>DIKs</th>
                 <th>Edge Targets</th>
+                <th>Behaviors</th>
+                <th>Graph</th>
               </tr>
             </thead>
             <tbody>${records}</tbody>
           </table>
+        </div>
+        <div class="tenant-person-graph" id="tenant-graph-${tenant.tenant_id}">
+          <div class="placeholder">Select a record above to visualize the person graph.</div>
         </div>
       </article>
     `;
   });
 
   tenantsView.innerHTML = fragments.join("");
+  attachTenantGraphHandlers();
+}
+
+function renderBehaviors(behaviors = []) {
+  if (!behaviors.length) {
+    return "—";
+  }
+  const items = behaviors
+    .slice(0, 4)
+    .map(
+      (event) =>
+        `<li><span class="behavior-type">${event.type}</span> <span class="behavior-detail">${event.detail}</span> <span class="behavior-time">${new Date(
+          event.timestamp * 1000,
+        ).toISOString().slice(0, 19)}</span></li>`
+    )
+    .join("");
+  return `<ul class="behavior-list">${items}</ul>`;
+}
+
+function attachTenantGraphHandlers() {
+  const buttons = tenantsView.querySelectorAll(".person-graph");
+  buttons.forEach((button) => {
+    button.addEventListener("click", () => {
+      const tenantId = button.dataset.tenant;
+      const linkTarget = button.dataset.link;
+      renderTenantPersonGraph(tenantId, linkTarget);
+    });
+  });
 }
 
 function renderGraphAssets(assets = [], visibleAssetIds = null) {
@@ -230,6 +307,179 @@ function collectAvailableTenants(summaryData) {
     });
   }
   return tenants;
+}
+
+function collectAssetRecords(assetId) {
+  const results = [];
+  if (!summary || !assetId) {
+    return results;
+  }
+  (summary.tenants || []).forEach((tenant) => {
+    (tenant.records || []).forEach((record, index) => {
+      if (record.link_target === assetId) {
+        results.push({ tenantId: tenant.tenant_id, record, index });
+      }
+    });
+  });
+  return results;
+}
+
+function collectTenantRecords(tenantId, linkTarget) {
+  if (!summary) {
+    return [];
+  }
+  const tenant = (summary.tenants || []).find((entry) => entry.tenant_id === tenantId);
+  if (!tenant) {
+    return [];
+  }
+  return (tenant.records || [])
+    .map((record, index) => ({ record, index, entityType: tenant.entity_type }))
+    .filter(({ record }) => record.link_target === linkTarget);
+}
+
+function populateAssetSelect(networkData) {
+  if (!assetSelect) {
+    return;
+  }
+  const assetNodes = (networkData.nodes || []).filter((node) => node.type === "asset");
+  const existing = new Set(assetNodes.map((node) => node.id));
+  if (!existing.has(selectedAssetId)) {
+    selectedAssetId = "";
+  }
+
+  assetSelect.innerHTML = '<option value="">Select an asset</option>';
+  assetNodes
+    .sort((a, b) => a.label.localeCompare(b.label))
+    .slice(0, 500)
+    .forEach((node) => {
+      const option = document.createElement("option");
+      option.value = node.id;
+      option.textContent = node.label || node.id;
+      assetSelect.appendChild(option);
+    });
+
+  assetSelect.value = selectedAssetId;
+  if (selectedAssetId) {
+    renderAssetSubgraph(selectedAssetId);
+  } else {
+    assetInfo.classList.add("placeholder");
+    assetInfo.innerHTML = "<p>Select an asset to explore its linked tenants and identifiers.</p>";
+    assetTabs.classList.add("hidden");
+    assetTabButtons.innerHTML = "";
+    assetTabContent.innerHTML = "";
+    assetCanvas.innerHTML = "<div class=\"placeholder\"><p>No asset selected.</p></div>";
+  }
+}
+
+function renderAssetSummaryPanel(assetId, records) {
+  if (!assetId || !records.length) {
+    assetInfo.classList.add("placeholder");
+    assetInfo.innerHTML = "<p>Select an asset to explore its linked tenants and identifiers.</p>";
+    return;
+  }
+
+  const tenants = new Set();
+  const recipes = new Set();
+  let dikCount = 0;
+  records.forEach(({ tenantId, record }) => {
+    tenants.add(tenantId);
+    (record.recipes || []).forEach((recipe) => recipes.add(recipe));
+    dikCount += Object.keys(record.dik_map || {}).length;
+  });
+
+  assetInfo.classList.remove("placeholder");
+  assetInfo.innerHTML = `
+    <h3>${nodeLabel(assetId)}</h3>
+    <div class="asset-summary-grid">
+      <div><strong>Tenants:</strong> ${tenants.size ? Array.from(tenants).join(", ") : "—"}</div>
+      <div><strong>Recipes:</strong> ${recipes.size ? Array.from(recipes).join(", ") : "—"}</div>
+      <div><strong>Records:</strong> ${records.length}</div>
+      <div><strong>DIKs:</strong> ${dikCount}</div>
+    </div>
+  `;
+}
+
+function renderTenantRecordCard(tenantId, record) {
+  const rawPayload = jsonBlock(record.raw_payload || {});
+  const normalizedPayload = jsonBlock(record.normalized_payload || {});
+  const dikMap = jsonBlock(record.dik_map || {});
+  const anchorMap = jsonBlock(record.edge_targets || {});
+  const behaviors = renderBehaviors(record.behaviors || []);
+  const recipeLabel = record.recipes && record.recipes.length ? record.recipes.join(", ") : "—";
+
+  return `
+    <article class="asset-card">
+      <header>
+        <h4>${tenantId}</h4>
+        <span>Recipes: ${recipeLabel}</span>
+      </header>
+      <div class="asset-card-columns">
+        <div class="asset-card-column">
+          <h5>Raw Payload</h5>
+          ${rawPayload}
+        </div>
+        <div class="asset-card-column">
+          <h5>Normalized</h5>
+          ${normalizedPayload}
+        </div>
+        <div class="asset-card-column">
+          <h5>Hashed DIKs</h5>
+          ${dikMap}
+        </div>
+        <div class="asset-card-column">
+          <h5>Tenant Anchors</h5>
+          ${anchorMap}
+        </div>
+      </div>
+      <div class="asset-card-behaviors">
+        <h5>Behaviors</h5>
+        ${behaviors}
+      </div>
+    </article>
+  `;
+}
+
+function renderAssetTenantTabs(assetId, records) {
+  if (!assetId || !records.length) {
+    assetTabs.classList.add("hidden");
+    assetTabButtons.innerHTML = "";
+    assetTabContent.innerHTML = "";
+    return;
+  }
+
+  const grouped = new Map();
+  records.forEach(({ tenantId, record }) => {
+    const list = grouped.get(tenantId) || [];
+    list.push(record);
+    grouped.set(tenantId, list);
+  });
+
+  const tenants = Array.from(grouped.keys()).sort();
+  assetTabs.classList.remove("hidden");
+  assetTabButtons.innerHTML = tenants
+    .map((tenantId, idx) => `<button type="button" data-tenant="${tenantId}" class="${idx === 0 ? "active" : ""}">${tenantId}</button>`)
+    .join("");
+
+  assetTabContent.innerHTML = tenants
+    .map((tenantId, idx) => {
+      const panels = grouped.get(tenantId).map((record) => renderTenantRecordCard(tenantId, record)).join("");
+      return `<div class="asset-tab-panel ${idx === 0 ? "active" : ""}" data-tenant="${tenantId}">${panels}</div>`;
+    })
+    .join("");
+}
+
+function renderAssetInfoPanel(assetId, records) {
+  if (!assetId || !records.length) {
+    assetInfo.classList.add("placeholder");
+    assetInfo.innerHTML = "<p>Select an asset to explore its linked tenants and identifiers.</p>";
+    assetTabs.classList.add("hidden");
+    assetTabButtons.innerHTML = "";
+    assetTabContent.innerHTML = "";
+    return;
+  }
+
+  renderAssetSummaryPanel(assetId, records);
+  renderAssetTenantTabs(assetId, records);
 }
 
 function updateLegend(recipes) {
@@ -332,6 +582,458 @@ function updateRecipeControls(recipes) {
   renderRecipeFilters();
 }
 
+function buildAssetSubgraph(assetId, records) {
+  if (!assetId) {
+    return { nodes: [], links: [] };
+  }
+
+  const nodeMap = new Map();
+  const edges = [];
+  const edgeSet = new Set();
+
+  const addNode = (id, data) => {
+    if (!id) {
+      return null;
+    }
+    if (!nodeMap.has(id)) {
+      const copy = { id, ...data };
+      if (copy.recipes && !Array.isArray(copy.recipes)) {
+        copy.recipes = Array.from(copy.recipes);
+      }
+      nodeMap.set(id, copy);
+    } else {
+      const existing = nodeMap.get(id);
+      if (data.type && !existing.type) {
+        existing.type = data.type;
+      }
+      if (data.label && !existing.label) {
+        existing.label = data.label;
+      }
+      if (data.recipes) {
+        const current = new Set(existing.recipes || []);
+        data.recipes.forEach((recipe) => current.add(recipe));
+        existing.recipes = Array.from(current);
+        if (existing.type === "dik") {
+          existing.label = `${existing.recipes.map((r) => r.toUpperCase()).join(" / ")} DIK`;
+        }
+      }
+    }
+    return nodeMap.get(id);
+  };
+
+  const addEdge = (source, target, type, metadata = {}) => {
+    if (!source || !target) {
+      return;
+    }
+    const key = `${source}|${target}|${type}`;
+    if (edgeSet.has(key)) {
+      return;
+    }
+    edgeSet.add(key);
+    edges.push({ source, target, type, metadata });
+  };
+
+  addNode(assetId, { type: "asset", label: assetId.split('::').slice(-1)[0] });
+
+  const tenantNodes = new Set();
+
+  records.forEach(({ tenantId, record }) => {
+    const tenantNodeId = `tenant::${tenantId}`;
+    if (!tenantNodes.has(tenantNodeId)) {
+      tenantNodes.add(tenantNodeId);
+      addNode(tenantNodeId, { type: "tenant", label: tenantId });
+    }
+
+    const recordId = record.record_id || `${tenantId}::${assetId}`;
+    const dikIds = [];
+
+    Object.entries(record.dik_map || {}).forEach(([recipe, dikValue]) => {
+      if (!dikValue) {
+        return;
+      }
+      const node = addNode(dikValue, {
+        type: "dik",
+        label: `${recipe.toUpperCase()} DIK`,
+        recipes: [recipe],
+        tenant_id: tenantId,
+      });
+      if (node && node.type === "dik") {
+        node.recipes = node.recipes || [];
+        if (!node.recipes.includes(recipe)) {
+          node.recipes.push(recipe);
+        }
+        node.label = `${node.recipes.map((r) => r.toUpperCase()).join(" / ")} DIK`;
+      }
+      dikIds.push(dikValue);
+      addEdge(assetId, dikValue, "ASSET::dik", { recipe, tenant_id: tenantId });
+      addEdge(dikValue, tenantNodeId, "TENANT::membership", { tenant_id: tenantId });
+    });
+
+    for (let i = 0; i < dikIds.length; i += 1) {
+      for (let j = i + 1; j < dikIds.length; j += 1) {
+        addEdge(dikIds[i], dikIds[j], "RECORD::cluster", { record_id: recordId, tenant_id: tenantId });
+      }
+    }
+  });
+
+  const nodes = Array.from(nodeMap.values()).map((node) => ({
+    ...node,
+    recipes: node.recipes || [],
+  }));
+
+  return { nodes, links: edges };
+}
+
+function renderAssetGraph(canvasEl, data) {
+  if (!d3Instance) {
+    canvasEl.innerHTML = '<div class="placeholder"><p>D3 failed to load.</p></div>';
+    return;
+  }
+  if (!data.links.length) {
+    canvasEl.innerHTML = '<div class="placeholder"><p>No connections for this asset.</p></div>';
+    return;
+  }
+
+  canvasEl.innerHTML = "";
+  const width = canvasEl.clientWidth || 720;
+  const height = canvasEl.clientHeight || 480;
+  const nodes = data.nodes.map((node) => ({ ...node }));
+  const links = data.links.map((link) => ({ ...link }));
+
+  const svg = d3Instance
+    .select(canvasEl)
+    .append("svg")
+    .attr("viewBox", `0 0 ${width} ${height}`)
+    .attr("preserveAspectRatio", "xMidYMid meet");
+
+  const container = svg.append("g");
+  const zoom = d3Instance
+    .zoom()
+    .scaleExtent([0.3, 6])
+    .on("zoom", (event) => container.attr("transform", event.transform));
+
+  svg.call(zoom);
+
+  const link = container
+    .append("g")
+    .attr("stroke-linecap", "round")
+    .selectAll("line")
+    .data(links)
+    .join("line")
+    .attr("class", "graph-link")
+    .attr("stroke", (d) => {
+      const recipe = d.metadata?.recipe;
+      if (recipe) {
+        return colorForRecipe(recipe);
+      }
+      if (d.type === "TENANT::asset") {
+        return "#0f172a";
+      }
+      if (d.type === "TENANT::local") {
+        return "#1f6feb";
+      }
+      if (d.type === "TENANT::membership") {
+        return "#94a3b8";
+      }
+      if (d.type === "ASSET::dik") {
+        return "#0f172a";
+      }
+      if (d.type === "ENTITY::dik") {
+        return "#2563eb";
+      }
+      if (d.type === "ENTITY::behavior") {
+        return "#f97316";
+      }
+      if (d.type === "RECORD::cluster") {
+        return "#94a3b8";
+      }
+      if (d.type === "PERSON::record") {
+        return "#0f172a";
+      }
+      if (d.type === "RECORD::dik") {
+        return "#2563eb";
+      }
+      if (d.type === "RECORD::behavior") {
+        return "#f97316";
+      }
+      return colorForRecipe(null);
+    })
+    .attr("stroke-width", 2)
+    .attr("stroke-opacity", 0.85);
+
+  link.append("title").text((d) => {
+    const recipe = d.metadata?.recipe ? ` (${d.metadata.recipe})` : "";
+    return `${d.source} → ${d.target}${recipe}`;
+  });
+
+  const nodeGroup = container
+    .append("g")
+    .selectAll("g")
+    .data(nodes)
+    .join("g")
+    .attr("class", (d) => `graph-node ${d.type || "unknown"}`);
+
+  nodeGroup
+    .append("circle")
+    .attr("r", (d) => {
+      if (d.type === "asset" || d.type === "person") {
+        return 24;
+      }
+      if (d.type === "tenant" || d.type === "tenant_asset" || d.type === "record") {
+        return 18;
+      }
+      if (d.type === "behavior") {
+        return 12;
+      }
+      return 14;
+    })
+    .attr("fill", (d) => {
+      if (d.type === "asset") {
+        return "#0d9488";
+      }
+      if (d.type === "person") {
+        return "#0f766e";
+      }
+      if (d.type === "tenant") {
+        return "#1f6feb";
+      }
+      if (d.type === "tenant_asset") {
+        return "#facc15";
+      }
+      if (d.type === "record") {
+        return "#334155";
+      }
+      if (d.type === "behavior") {
+        return "#f97316";
+      }
+      if (d.type === "link") {
+        return "#f97316";
+      }
+      const recipe = Array.isArray(d.recipes) && d.recipes.length ? d.recipes[0] : null;
+      return colorForRecipe(recipe);
+    });
+
+  nodeGroup
+    .append("text")
+    .attr("class", "graph-node-label")
+    .attr("dy", (d) => (d.type === "asset" || d.type === "person" ? 30 : 24))
+    .text((d) => {
+      if (d.label) {
+        return d.label.toString().slice(0, 24);
+      }
+      if (d.type === "dik" && Array.isArray(d.recipes) && d.recipes.length) {
+        return `${d.recipes[0].toUpperCase()} DIK`;
+      }
+      return d.id.slice(0, 12);
+    });
+
+  nodeGroup
+    .append("title")
+    .text((d) => `${d.type}: ${d.id}`);
+
+  const simulation = d3Instance
+    .forceSimulation(nodes)
+    .force(
+      "link",
+      d3Instance
+        .forceLink(links)
+        .id((d) => d.id)
+        .distance((d) => (d.type && d.type.startsWith("TENANT::") ? 80 : 110))
+        .strength(0.7)
+    )
+    .force("charge", d3Instance.forceManyBody().strength(-180))
+    .force("center", d3Instance.forceCenter(width / 2, height / 2))
+    .force("collision", d3Instance.forceCollide().radius((d) => (d.type === "asset" ? 30 : 20)));
+
+  const drag = d3Instance
+    .drag()
+    .on("start", (event) => {
+      if (!event.active) simulation.alphaTarget(0.3).restart();
+      event.subject.fx = event.subject.x;
+      event.subject.fy = event.subject.y;
+    })
+    .on("drag", (event) => {
+      event.subject.fx = event.x;
+      event.subject.fy = event.y;
+    })
+    .on("end", (event) => {
+      if (!event.active) simulation.alphaTarget(0);
+      event.subject.fx = null;
+      event.subject.fy = null;
+    });
+
+  nodeGroup.call(drag);
+
+  simulation.on("tick", () => {
+    link
+      .attr("x1", (d) => d.source.x)
+      .attr("y1", (d) => d.source.y)
+      .attr("x2", (d) => d.target.x)
+      .attr("y2", (d) => d.target.y);
+
+    nodeGroup.attr("transform", (d) => `translate(${d.x},${d.y})`);
+  });
+}
+
+function buildTenantPersonGraph(tenantId, entityType, linkTarget, entries) {
+  if (!entries.length) {
+    return { nodes: [], links: [] };
+  }
+
+  const nodeMap = new Map();
+  const edges = [];
+  const edgeSet = new Set();
+
+  const addNode = (id, data) => {
+    if (!id) {
+      return null;
+    }
+    if (!nodeMap.has(id)) {
+      const copy = { id, ...data };
+      if (copy.recipes && !Array.isArray(copy.recipes)) {
+        copy.recipes = Array.from(copy.recipes);
+      }
+      nodeMap.set(id, copy);
+    } else {
+      const existing = nodeMap.get(id);
+      if (data.type && !existing.type) {
+        existing.type = data.type;
+      }
+      if (data.label && !existing.label) {
+        existing.label = data.label;
+      }
+      if (data.recipes) {
+        const current = new Set(existing.recipes || []);
+        data.recipes.forEach((recipe) => current.add(recipe));
+        existing.recipes = Array.from(current);
+        if (existing.type === "dik") {
+          existing.label = `${existing.recipes.map((r) => r.toUpperCase()).join(" / ")} DIK`;
+        }
+      }
+    }
+    return nodeMap.get(id);
+  };
+
+  const addEdge = (source, target, type, metadata = {}) => {
+    if (!source || !target) {
+      return;
+    }
+    const key = `${source}|${target}|${type}`;
+    if (edgeSet.has(key)) {
+      return;
+    }
+    edgeSet.add(key);
+    edges.push({ source, target, type, metadata });
+  };
+
+  const labelBase = entityType ? `${entityType}:${linkTarget}` : linkTarget;
+  const entityId = `entity::${tenantId}::${linkTarget}`;
+  addNode(entityId, { type: entityType || "entity", label: labelBase });
+
+  entries.forEach(({ record }) => {
+    const recordId = record.record_id || `${tenantId}::${linkTarget}`;
+    const dikIds = [];
+
+    Object.entries(record.dik_map || {}).forEach(([recipe, dikValue]) => {
+      if (!dikValue) {
+        return;
+      }
+      const node = addNode(dikValue, {
+        type: "dik",
+        label: `${recipe.toUpperCase()} DIK`,
+        recipes: [recipe],
+        tenant_id: tenantId,
+      });
+      if (node && node.type === "dik") {
+        node.recipes = node.recipes || [];
+        if (!node.recipes.includes(recipe)) {
+          node.recipes.push(recipe);
+        }
+        node.label = `${node.recipes.map((r) => r.toUpperCase()).join(" / ")} DIK`;
+      }
+      dikIds.push(dikValue);
+      addEdge(entityId, dikValue, "ENTITY::dik", { recipe, record_id: recordId, tenant_id: tenantId });
+    });
+
+    for (let i = 0; i < dikIds.length; i += 1) {
+      for (let j = i + 1; j < dikIds.length; j += 1) {
+        addEdge(dikIds[i], dikIds[j], "RECORD::cluster", { record_id: recordId, tenant_id: tenantId });
+      }
+    }
+
+    (record.behaviors || []).forEach((behavior, behaviorIndex) => {
+      const behaviorId = `behavior::${tenantId}::${linkTarget}::${recordId}::${behaviorIndex}`;
+      const label = `${behavior.type} • ${new Date(behavior.timestamp * 1000).toISOString().slice(0, 16)}`;
+      addNode(behaviorId, {
+        type: "behavior",
+        label,
+        behavior,
+      });
+      addEdge(entityId, behaviorId, "ENTITY::behavior", { record_id: recordId, tenant_id: tenantId, ...behavior });
+    });
+  });
+
+  const nodes = Array.from(nodeMap.values()).map((node) => ({
+    ...node,
+    recipes: node.recipes || [],
+  }));
+
+  return { nodes, links: edges };
+}
+
+function renderTenantPersonGraph(tenantId, linkTarget) {
+  const container = document.getElementById(`tenant-graph-${tenantId}`);
+  if (!container) {
+    return;
+  }
+  if (!linkTarget) {
+    container.innerHTML = '<div class="placeholder">Select a record above to visualize the entity graph.</div>';
+    return;
+  }
+  const entries = collectTenantRecords(tenantId, linkTarget);
+  if (!entries.length) {
+    container.innerHTML = '<div class="placeholder">No records found for this entity.</div>';
+    return;
+  }
+
+  const entityType = entries[0].entityType || 'entity';
+  const graphData = buildTenantPersonGraph(tenantId, entityType, linkTarget, entries);
+  container.innerHTML = `
+    <div class="tenant-graph-summary"><strong>${entityType}:${linkTarget}</strong> • ${entries.length} record(s) • ${graphData.nodes.length} nodes • ${graphData.links.length} edges</div>
+    <div class="tenant-graph-canvas"></div>
+  `;
+
+  const canvas = container.querySelector(".tenant-graph-canvas");
+  renderAssetGraph(canvas, graphData);
+}
+function nodeLabel(nodeId) {
+  const node = network.nodes.find((n) => n.id === nodeId);
+  return node ? node.label || node.id : nodeId;
+}
+
+
+function renderAssetSubgraph(assetId) {
+  selectedAssetId = assetId;
+  if (!assetId) {
+    assetInfo.classList.add("placeholder");
+    assetInfo.innerHTML = "<p>Select an asset to explore its linked tenants and identifiers.</p>";
+    assetTabs.classList.add("hidden");
+    assetTabButtons.innerHTML = "";
+    assetTabContent.innerHTML = "";
+    assetCanvas.innerHTML = "<div class=\"placeholder\"><p>No asset selected.</p></div>";
+    return;
+  }
+
+  const records = collectAssetRecords(assetId);
+  renderAssetInfoPanel(assetId, records);
+  if (!records.length) {
+    assetCanvas.innerHTML = "<div class=\"placeholder\"><p>No tenant contributions for this asset.</p></div>";
+    return;
+  }
+  const subgraph = buildAssetSubgraph(assetId, records);
+  renderAssetGraph(assetCanvas, subgraph);
+}
+
 function filterNetworkData(networkData) {
   const allNodes = networkData.nodes || [];
   const allLinks = networkData.links || [];
@@ -360,6 +1062,10 @@ function filterNetworkData(networkData) {
     const sourceNode = nodeIndex.get(sourceId);
     const targetNode = nodeIndex.get(targetId);
     if (!sourceNode || !targetNode) {
+      continue;
+    }
+
+    if (!showAssetNodes && (sourceNode.type === "asset" || targetNode.type === "asset")) {
       continue;
     }
 
@@ -394,6 +1100,9 @@ function filterNetworkData(networkData) {
       node.tenant_id &&
       !activeTenants.has(node.tenant_id)
     ) {
+      return;
+    }
+    if (!showAssetNodes && node.type === "asset") {
       return;
     }
     filteredNodes.push({ ...node });
@@ -476,6 +1185,10 @@ function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: fals
     });
 
   svg.call(zoomBehaviour);
+  zoomHandler = zoomBehaviour;
+  svgRoot = svg;
+  zoomContainer = container;
+  currentDimensions = { width, height };
 
   svg.on("click", (event) => {
     if (event.target === svg.node()) {
@@ -491,7 +1204,13 @@ function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: fals
     .join("line")
     .attr("class", "graph-link")
     .attr("data-type", (d) => d.type || "")
-    .attr("stroke", (d) => colorForRecipe(d.metadata?.recipe))
+    .attr("stroke", (d) => {
+      const recipe = d.metadata?.recipe;
+      if (recipe) {
+        return colorForRecipe(recipe);
+      }
+      return d.type && d.type.startsWith("TENANT::") ? "#1f2933" : colorForRecipe(null);
+    })
     .attr("stroke-width", 1.8)
     .attr("stroke-opacity", 0.75)
     .attr("stroke-dasharray", (d) => (toRecipeKey(d.type).startsWith("derived") ? "4 2" : null));
@@ -521,6 +1240,12 @@ function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: fals
       }
       if (d.type === "link") {
         return "#f97316";
+      }
+      if (d.type === "tenant") {
+        return "#1f6feb";
+      }
+      if (d.type === "tenant_asset") {
+        return "#facc15";
       }
       const recipe = Array.isArray(d.recipes) && d.recipes.length ? d.recipes[0] : null;
       return colorForRecipe(recipe);
@@ -689,6 +1414,7 @@ function renderSummary(data, networkData) {
   updateRecipeControls(recipes);
   const tenants = collectAvailableTenants(data);
   updateTenantControls(tenants);
+  populateAssetSelect(networkData);
   renderTenants(data.tenants || []);
   renderGraph(data.graph || {}, networkData);
   renderAudit(data.audit || {});
@@ -718,6 +1444,7 @@ async function handleReset() {
     availableRecipes.clear();
     activeTenants.clear();
     availableTenants.clear();
+    selectedAssetId = "";
     highlightedNodeId = null;
     highlightedAssetId = null;
     tenantsView.innerHTML = `
@@ -737,6 +1464,15 @@ async function handleReset() {
     recipeFilters.innerHTML = "<p>No recipe edges yet.</p>";
     tenantFilters.classList.add("placeholder");
     tenantFilters.innerHTML = "<p>No tenant data yet.</p>";
+    if (assetSelect) {
+      assetSelect.innerHTML = '<option value="">Select an asset</option>';
+    }
+    assetTabs.classList.add("hidden");
+    assetTabButtons.innerHTML = "";
+    assetTabContent.innerHTML = "";
+    assetInfo.classList.add("placeholder");
+    assetInfo.innerHTML = "<p>Select an asset to explore its linked tenants and identifiers.</p>";
+    assetCanvas.innerHTML = "<div class=\"placeholder\"><p>No asset selected.</p></div>";
     auditView.innerHTML = `
       <div class="placeholder">
         <p>Audit trail cleared.</p>
@@ -837,6 +1573,50 @@ function initialise() {
     renderTenantFilters();
     if (summary) {
       renderGraph(summary.graph || { assets: [] }, network);
+    }
+  });
+
+  assetTabButtons.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-tenant]");
+    if (!button) {
+      return;
+    }
+    const tenantId = button.dataset.tenant;
+    assetTabButtons.querySelectorAll("button").forEach((btn) => {
+      btn.classList.toggle("active", btn === button);
+    });
+    assetTabContent.querySelectorAll(".asset-tab-panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.dataset.tenant === tenantId);
+    });
+  });
+
+  assetSelect.addEventListener("change", (event) => {
+    const assetId = event.target.value;
+    renderAssetSubgraph(assetId);
+  });
+
+  assetToggle.addEventListener("change", () => {
+    showAssetNodes = assetToggle.checked;
+    if (summary) {
+      renderGraph(summary.graph || { assets: [] }, network);
+    }
+  });
+
+  graphView.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button) {
+      return;
+    }
+    const action = button.dataset.action;
+    if (!action) {
+      return;
+    }
+    if (action === "zoom-in") {
+      zoomBy(1.2);
+    } else if (action === "zoom-out") {
+      zoomBy(0.8);
+    } else if (action === "zoom-reset") {
+      resetZoom();
     }
   });
 

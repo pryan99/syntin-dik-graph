@@ -82,6 +82,190 @@ main {
   padding: 1.5rem 2rem 3rem;
 }
 
+.asset-controls {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.asset-controls label {
+  font-weight: 600;
+  color: #0d2440;
+}
+
+.asset-controls select {
+  padding: 0.45rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid #cbd5f5;
+  min-width: 240px;
+}
+
+.asset-summary {
+  margin-bottom: 1rem;
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(15, 30, 60, 0.08);
+  padding: 1rem 1.2rem;
+}
+
+.asset-summary.placeholder {
+  border: 1px dashed #c3c9d2;
+  background: #f8fafc;
+  color: #52606d;
+  box-shadow: none;
+}
+
+.asset-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+  color: #0f172a;
+}
+
+.asset-tabs {
+  margin-bottom: 1rem;
+}
+
+.asset-tabs.hidden {
+  display: none !important;
+}
+
+.asset-tab-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.asset-tab-buttons button {
+  border: none;
+  padding: 0.4rem 0.75rem;
+  border-radius: 6px;
+  background: #e2e8f0;
+  color: #0f172a;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.asset-tab-buttons button.active {
+  background: #1f6feb;
+  color: #f8fafc;
+}
+
+.asset-tab-content {
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(15, 30, 60, 0.08);
+  padding: 1rem 1.2rem;
+}
+
+.asset-tab-panel {
+  display: none;
+}
+
+.asset-tab-panel.active {
+  display: block;
+}
+
+.asset-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  background: #f9fbff;
+}
+
+.asset-card header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.asset-card header h4 {
+  margin: 0;
+  font-size: 1rem;
+  color: #0d2440;
+}
+
+.asset-card header span {
+  font-size: 0.85rem;
+  color: #475569;
+}
+
+.asset-card-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.asset-card-column h5 {
+  margin: 0 0 0.35rem 0;
+  font-size: 0.85rem;
+  color: #1f2933;
+  text-transform: uppercase;
+}
+
+.asset-card-behaviors h5 {
+  margin: 0 0 0.35rem 0;
+  font-size: 0.85rem;
+  color: #1f2933;
+  text-transform: uppercase;
+}
+
+.tenant-person-graph {
+  margin-top: 1rem;
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(15, 30, 60, 0.08);
+  padding: 1rem 1.2rem;
+}
+
+.tenant-person-graph .placeholder {
+  border: 1px dashed #c3c9d2;
+  background: #f8fafc;
+  padding: 1rem;
+  border-radius: 8px;
+  text-align: center;
+  color: #52606d;
+}
+
+.tenant-person-graph svg {
+  width: 100%;
+  height: 420px;
+}
+
+.tenant-person-graph .tenant-graph-summary {
+  margin-bottom: 0.75rem;
+  font-size: 0.9rem;
+  color: #0f172a;
+}
+
+.tenant-graph-canvas {
+  position: relative;
+  min-height: 360px;
+}
+
+.asset-canvas {
+  min-height: 420px;
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(15, 30, 60, 0.08);
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}
+
+.asset-canvas svg {
+  width: 100%;
+  height: 100%;
+}
+
 .view {
   display: none;
 }
@@ -163,6 +347,34 @@ pre {
   border-radius: 8px;
   font-size: 0.85rem;
   overflow-x: auto;
+}
+
+.behavior-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+  color: #1f2933;
+}
+
+.behavior-list li {
+  margin-bottom: 0.25rem;
+}
+
+.behavior-type {
+  font-weight: 600;
+  text-transform: uppercase;
+  color: #2563eb;
+}
+
+.behavior-detail {
+  margin-left: 0.35rem;
+  color: #334155;
+}
+
+.behavior-time {
+  display: block;
+  font-size: 0.75rem;
+  color: #64748b;
 }
 
 .status-banner {
@@ -268,6 +480,10 @@ pre {
   background: #f97316;
 }
 
+.legend-swatch.tenant {
+  background: #1f6feb;
+}
+
 .legend-recipes {
   display: flex;
   flex-wrap: wrap;
@@ -353,6 +569,45 @@ pre {
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 0.6rem;
+}
+
+.graph-actions {
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(15, 30, 60, 0.08);
+  padding: 1rem 1.2rem;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.graph-actions h3 {
+  margin: 0;
+  color: #0d2440;
+}
+
+.graph-actions .action-buttons {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.graph-actions .action-buttons button {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.85rem;
+}
+
+.graph-actions .toggle-assets {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.graph-actions .toggle-assets input {
+  width: 18px;
+  height: 18px;
 }
 
 .graph-info {
@@ -458,6 +713,10 @@ pre {
   fill: #94a3b8;
 }
 
+.graph-node.tenant {
+  fill: #1f6feb;
+}
+
 .graph-node.highlighted circle {
   stroke: #f97316;
   stroke-width: 4px;
@@ -486,16 +745,18 @@ pre {
 
 .graph-node text {
   pointer-events: none;
-  font-size: 0.7rem;
+  font-size: 0.85rem;
   font-weight: 600;
-  fill: #1f2933;
+  fill: #0f172a;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
 }
 
 .graph-node-label {
   pointer-events: none;
-  font-size: 0.75rem;
+  font-size: 0.95rem;
   fill: #0f172a;
   text-anchor: middle;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
 }
 
 @media (max-width: 1080px) {

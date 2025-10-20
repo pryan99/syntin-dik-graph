@@ -58,6 +58,10 @@ class IngestRequest(BaseModel):
         None,
         description="Optional human-friendly label for the asset represented by this payload.",
     )
+    behaviors: Optional[List[Dict[str, str]]] = Field(
+        None,
+        description="Optional list of behavior events associated with the payload.",
+    )
     recipes: Optional[List[RecipeModel]] = Field(
         None,
         description="Recipes to apply. Defaults to single-field recipes based on payload keys when omitted.",
@@ -141,6 +145,8 @@ class AppState:
             "normalized_payload": dict(entry.get("normalized_payload", {})),
             "dik_map": dict(entry.get("dik_map", {})),
             "edge_targets": edge_targets,
+            "behaviors": list(entry.get("behaviors", [])),
+            "record_id": entry.get("record_id"),
         }
         self.ingestions.append(sanitized)
 
@@ -175,6 +181,9 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
     """Derive a graph network payload (nodes + links) from the summary."""
     nodes: Dict[str, Dict[str, object]] = {}
     graph = summary.get("graph", {})
+    tenant_nodes: Dict[str, str] = {}
+    links: List[Dict[str, object]] = []
+    membership_pairs: set[tuple[str, str]] = set()
 
     # Asset nodes seeded from graph assets.
     for asset in graph.get("assets", []):
@@ -191,50 +200,70 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
             "dik_count": asset.get("dik_count"),
         }
 
-    # DIK nodes with tenant context.
+    # Tenant nodes to help color/cluster in wide views.
     for tenant in summary.get("tenants", []):
         tenant_id = tenant.get("tenant_id")
+        if not tenant_id:
+            continue
+        tenant_node_id = f"tenant::{tenant_id}"
+        tenant_nodes[tenant_id] = tenant_node_id
+        nodes.setdefault(
+            tenant_node_id,
+            {
+                "id": tenant_node_id,
+                "label": tenant_id,
+                "type": "tenant",
+                "tenant_id": tenant_id,
+            },
+        )
+
+    # DIK nodes and membership edges to tenant nodes.
+    for tenant in summary.get("tenants", []):
+        tenant_id = tenant.get("tenant_id")
+        tenant_node_id = tenant_nodes.get(tenant_id)
         for record in tenant.get("records", []):
             asset_label = record.get("asset_label")
-            edge_targets = record.get("edge_targets", {})
             for recipe_name, dik in (record.get("dik_map") or {}).items():
+                if not dik:
+                    continue
                 node = nodes.setdefault(
                     dik,
                     {
                         "id": dik,
-                        "label": recipe_name,
+                        "label": f"{recipe_name.upper()} DIK",
                         "type": "dik",
                         "tenant_id": tenant_id,
                         "asset_label": asset_label,
-                        "recipes": [],
+                        "recipes": [recipe_name],
                     },
                 )
-                recipes = set(node.get("recipes", []))
-                recipes.add(recipe_name)
-                node["recipes"] = sorted(recipes)
-                node["tenant_id"] = tenant_id
-                node["asset_label"] = asset_label
-                target = edge_targets.get(recipe_name)
-                if target and target not in nodes:
-                    nodes[target] = {
-                        "id": target,
-                        "label": target.split("::")[-1],
-                        "type": "asset" if target.startswith("asset::") else "link",
-                        "tenants": [],
-                        "dik_count": 0,
-                    }
+                if "recipes" in node and recipe_name not in node["recipes"]:
+                    node["recipes"].append(recipe_name)
+                    node["label"] = f"{', '.join(r.upper() for r in node['recipes'])} DIK"
+                if tenant_node_id and (dik, tenant_node_id) not in membership_pairs:
+                    membership_pairs.add((dik, tenant_node_id))
+                    links.append(
+                        {
+                            "source": dik,
+                            "target": tenant_node_id,
+                            "type": "TENANT::membership",
+                            "metadata": {"tenant_id": tenant_id},
+                        }
+                    )
 
-    links = [
-        {
-            "source": edge.get("source"),
-            "target": edge.get("target"),
-            "type": edge.get("edge_type"),
-            "metadata": edge.get("metadata", {}),
-        }
-        for edge in graph.get("edges", [])
-    ]
+    # Core graph edges (DIK -> asset/link relationships).
+    for edge in graph.get("edges", []):
+        links.append(
+            {
+                "source": edge.get("source"),
+                "target": edge.get("target"),
+                "type": edge.get("edge_type"),
+                "metadata": edge.get("metadata", {}),
+            }
+        )
 
     return {"nodes": list(nodes.values()), "links": links}
+
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -273,11 +302,17 @@ def ingest(request: IngestRequest) -> IngestResponse:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     response = _to_ingest_response(result)
-    edge_targets = {}
+    edge_targets: Dict[str, str] = {}
+    tenant_anchors: Dict[str, str] = {}
     for edge in result.edges:
         recipe_name = (edge.metadata or {}).get("recipe")
         if recipe_name:
             edge_targets[recipe_name] = edge.target
+            tenant_anchors[recipe_name] = make_tenant_anchor_id(
+                request.tenant_id,
+                recipe_name,
+                edge.target,
+            )
     state.record_ingestion(
         {
             "tenant_id": request.tenant_id,
@@ -289,6 +324,8 @@ def ingest(request: IngestRequest) -> IngestResponse:
             "normalized_payload": dict(response.normalized_payload),
             "dik_map": dict(response.dik_map),
             "edge_targets": edge_targets,
+            "behaviors": list(request.behaviors or []),
+            "tenant_anchors": tenant_anchors,
         }
     )
     return response

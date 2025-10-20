@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Mapping, Sequence
 
 from syntin_dik.dik import KeyRecipe
@@ -29,6 +29,8 @@ class DemoRecord:
     payload: Mapping[str, str]
     link_target: str
     recipes: Sequence[KeyRecipe] | None = None
+    behaviors: Sequence[Mapping[str, str]] = ()
+    tenant_anchors: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -157,6 +159,14 @@ LAST_NAMES = (
     "Wells", "Griffin", "Tanner", "Reid", "Harlow", "Sterling", "Rowe", "Lennox",
 )
 
+BEHAVIOR_TYPES = (
+    "purchase",
+    "location",
+    "login",
+    "support",
+    "transaction",
+)
+
 CALLSIGNS = (
     "Shadow", "Silver", "Copper", "Crimson", "Azure", "Obsidian", "Evergreen",
     "Marble", "Tempest", "Nimbus", "Horizon", "Aurora", "Beacon", "Echo",
@@ -259,6 +269,40 @@ def select_recipes(payload: Mapping[str, str]) -> Sequence[KeyRecipe]:
     return tuple(available)
 
 
+def generate_behaviors(identity: DemoIdentity, tenant: TenantConfig, rng: random.Random) -> List[Dict[str, str]]:
+    """Create synthetic behavioral events associated with the identity."""
+    events: List[Dict[str, str]] = []
+    event_count = rng.randint(1, 4)
+    for offset in range(event_count):
+        behavior = rng.choice(BEHAVIOR_TYPES)
+        timestamp = rng.randint(1_700_000_000, 1_725_000_000) + offset * rng.randint(30, 600)
+        if behavior == "purchase":
+            detail = rng.choice(["phone", "tablet", "laptop", "smartwatch"])
+        elif behavior == "location":
+            detail = rng.choice(["store:nyc", "store:la", "kiosk:sf", "expo:berlin"])
+        elif behavior == "login":
+            detail = rng.choice(["mobile-app", "web-portal", "kiosk"])
+        elif behavior == "support":
+            detail = rng.choice(["chatbot", "call-center", "email-ticket"])
+        else:
+            detail = rng.choice(["payment", "refund", "renewal"])
+        events.append(
+            {
+                "tenant_id": tenant.tenant_id,
+                "type": behavior,
+                "detail": detail,
+                "timestamp": timestamp,
+            }
+        )
+    return events
+
+
+def make_tenant_anchor_id(tenant_id: str, recipe: str, link_target: str) -> str:
+    """Return a stable identifier for the tenant-local anchor node."""
+    sanitized_target = link_target.replace("::", "-")
+    return f"tenant_asset::{tenant_id}::{recipe}::{sanitized_target}"
+
+
 def build_payload(
     identity: DemoIdentity,
     config: TenantConfig,
@@ -348,12 +392,19 @@ def generate_demo_dataset(seed: int = 42) -> Sequence[TenantDataset]:
                 continue
 
             asset_label = pick_asset_label(identity, config, rng)
+            behaviors = generate_behaviors(identity, config, rng)
+            tenant_anchor_map = {
+                recipe.name: make_tenant_anchor_id(config.tenant_id, recipe.name, f"asset::global::{identity.slug}")
+                for recipe in recipes
+            }
             tenant_records[config.tenant_id].append(
                 DemoRecord(
                     asset_label=asset_label,
                     payload=payload,
                     link_target=f"asset::global::{identity.slug}",
                     recipes=recipes,
+                    behaviors=behaviors,
+                    tenant_anchors=tenant_anchor_map,
                 )
             )
 
@@ -463,11 +514,14 @@ def _group_entries_by_tenant(entries: Sequence[Dict[str, object]]) -> List[Dict[
             {
                 "asset_label": entry.get("asset_label"),
                 "link_target": entry.get("link_target"),
+                "entity_type": entry.get("entity_type"),
+                "record_id": entry.get("record_id"),
                 "recipes": entry.get("recipes", []),
                 "raw_payload": entry.get("raw_payload", {}),
                 "normalized_payload": entry.get("normalized_payload", {}),
                 "dik_map": entry.get("dik_map", {}),
                 "edge_targets": entry.get("edge_targets", {}),
+                "behaviors": entry.get("behaviors", []),
             }
         )
     return list(grouped.values())
@@ -549,6 +603,8 @@ def load_demo_dataset(
                 "normalized_payload": dict(result.normalized_payload),
                 "dik_map": dict(result.dik_map),
                 "edge_targets": edge_targets,
+                "behaviors": [dict(behavior) for behavior in record.behaviors],
+                "record_id": f"{tenant.tenant_id}::{record.link_target}::{len(entries)}",
             }
             entries.append(entry)
             if on_ingest:

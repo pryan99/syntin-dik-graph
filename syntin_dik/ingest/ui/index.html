@@ -23,6 +23,7 @@
     <nav class="view-tabs">
       <button type="button" data-view="tenants" class="active">Tenants</button>
       <button type="button" data-view="graph">Graph</button>
+      <button type="button" data-view="asset">Linked Asset</button>
       <button type="button" data-view="audit">Audit</button>
     </nav>
 
@@ -43,6 +44,7 @@
               <li><span class="legend-swatch asset"></span>Asset Anchor</li>
               <li><span class="legend-swatch dik"></span>DIK Node</li>
               <li><span class="legend-swatch link"></span>Derived Link</li>
+              <li><span class="legend-swatch tenant"></span>Tenant Cluster</li>
             </ul>
             <div class="legend-recipes" id="legend-recipes"></div>
           </div>
@@ -57,6 +59,18 @@
             <div id="tenant-filters" class="tenant-filters placeholder">
               <p>Loading tenants…</p>
             </div>
+          </div>
+          <div class="graph-actions">
+            <h3>Canvas Controls</h3>
+            <div class="action-buttons">
+              <button type="button" data-action="zoom-in">Zoom In</button>
+              <button type="button" data-action="zoom-out">Zoom Out</button>
+              <button type="button" data-action="zoom-reset">Reset View</button>
+            </div>
+            <label class="toggle-assets">
+              <input type="checkbox" id="toggle-assets" checked />
+              Show Asset Anchors
+            </label>
           </div>
         </div>
         <div id="graph-wrapper">
@@ -77,6 +91,27 @@
       <section id="audit-view" class="view">
         <div class="placeholder">
           <p>The audit trail will populate after ingestions run.</p>
+        </div>
+      </section>
+
+      <section id="asset-view" class="view">
+        <div class="asset-controls">
+          <label for="asset-select">Choose a linked asset:</label>
+          <select id="asset-select">
+            <option value="">Select an asset</option>
+          </select>
+        </div>
+        <div id="asset-summary" class="asset-summary placeholder">
+          <p>Select an asset to explore its linked tenants and identifiers.</p>
+        </div>
+        <div id="asset-tabs" class="asset-tabs hidden">
+          <div class="asset-tab-buttons" id="asset-tab-buttons"></div>
+          <div class="asset-tab-content" id="asset-tab-content"></div>
+        </div>
+        <div id="asset-canvas" class="asset-canvas">
+          <div class="placeholder">
+            <p>No asset selected.</p>
+          </div>
         </div>
       </section>
     </main>

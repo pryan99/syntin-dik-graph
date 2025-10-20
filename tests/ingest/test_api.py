@@ -93,7 +93,7 @@ def test_demo_population_creates_shared_assets():
 
     assert len(summary["tenants"]) == 5
     graph = summary["graph"]
-    assert graph["edge_count"] >= 150
+    assert graph["edge_count"] >= 500
     shared_assets = [
         asset
         for asset in graph["assets"]
@@ -104,8 +104,12 @@ def test_demo_population_creates_shared_assets():
     network_response = client.get("/graph/network")
     assert network_response.status_code == 200
     network = network_response.json()
-    assert len(network["nodes"]) >= 60
-    assert len(network["links"]) >= 120
+    assert len(network["nodes"]) >= 500
+    assert len(network["links"]) >= 500
+    assert any(link["type"] == "TENANT::membership" for link in network["links"])
+    tenants_records = summary["tenants"][0]["records"]
+    assert tenants_records
+    assert tenants_records[0]["behaviors"], "Behaviors should be populated for demo records"
 
 
 def test_ui_root_serves_frontend():
