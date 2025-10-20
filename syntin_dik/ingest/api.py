@@ -1,0 +1,348 @@
+"""FastAPI application exposing the ingestion workflow and graph state."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from syntin_dik.adapters.database import InMemoryGraphStore
+from syntin_dik.audit import AuditLog, AuditRecord
+from syntin_dik.dik import KeyRecipe
+from syntin_dik.ingest import DIKIngestionService, IngestionResult
+from syntin_dik.ingest.demo import build_summary, load_demo_dataset
+from syntin_dik.keys import InMemoryKeyManager, KeyDescriptor, KeyNotFoundError
+from syntin_dik.normalization import NormalizerRegistry, create_default_registry
+
+
+class KeyDescriptorModel(BaseModel):
+    """Serializable representation of a key descriptor."""
+
+    scope: str
+    identifier: str
+    version: int
+
+    def to_descriptor(self) -> KeyDescriptor:
+        return KeyDescriptor(scope=self.scope, identifier=self.identifier, version=self.version)
+
+
+class KeyRegistrationRequest(KeyDescriptorModel):
+    """Request body for registering key material."""
+
+    material: str = Field(..., description="Key material as a UTF-8 string.")
+
+
+class RecipeModel(BaseModel):
+    """Serializable recipe definition."""
+
+    name: str
+    fields: List[str]
+
+    def to_recipe(self) -> KeyRecipe:
+        return KeyRecipe(name=self.name, fields=tuple(self.fields))
+
+
+class IngestRequest(BaseModel):
+    """Request body accepted by the ingestion endpoint."""
+
+    tenant_id: str
+    entity_type: str
+    key_descriptor: KeyDescriptorModel
+    payload: Dict[str, str]
+    asset_label: Optional[str] = Field(
+        None,
+        description="Optional human-friendly label for the asset represented by this payload.",
+    )
+    recipes: Optional[List[RecipeModel]] = Field(
+        None,
+        description="Recipes to apply. Defaults to single-field recipes based on payload keys when omitted.",
+    )
+    link_target: Optional[str] = Field(
+        None,
+        description="Optional link target for the generated edges.",
+    )
+
+
+class EdgeModel(BaseModel):
+    """Graph edge representation returned by the API."""
+
+    source: str
+    target: str
+    edge_type: str
+    metadata: Dict[str, str] = Field(default_factory=dict)
+
+    @classmethod
+    def from_edge(cls, edge) -> "EdgeModel":
+        data = asdict(edge)
+        metadata = data.pop("metadata", {}) or {}
+        return cls(**data, metadata=dict(metadata))
+
+
+class IngestResponse(BaseModel):
+    """Response returned after a successful ingest."""
+
+    normalized_payload: Dict[str, str]
+    dik_map: Dict[str, str]
+    edges: Sequence[EdgeModel]
+
+
+class AuditRecordModel(BaseModel):
+    """Audit record serialization."""
+
+    subject: str
+    action: str
+    metadata: Dict
+
+    @classmethod
+    def from_record(cls, record: AuditRecord) -> "AuditRecordModel":
+        return cls(subject=record.subject, action=record.action, metadata=dict(record.metadata))
+
+
+class AppState:
+    """Container for the runtime objects backing the API."""
+
+    def __init__(self) -> None:
+        self._init_state()
+
+    def _init_state(self) -> None:
+        self.registry: NormalizerRegistry = create_default_registry()
+        self.key_manager = InMemoryKeyManager()
+        self.graph_store = InMemoryGraphStore()
+        self.audit_log = AuditLog()
+        self.ingestions: List[Dict[str, object]] = []
+        self.service = DIKIngestionService(
+            registry=self.registry,
+            key_manager=self.key_manager,
+            graph_store=self.graph_store,
+            audit_log=self.audit_log,
+        )
+
+    def reset(self) -> None:
+        """Reset in-memory stores to their initial state."""
+        self._init_state()
+
+    def record_ingestion(self, entry: Dict[str, object]) -> None:
+        """Track ingestion metadata for later summarization."""
+        edge_targets = dict(entry.get("edge_targets", {}))
+        link_target = entry.get("link_target") or next(iter(edge_targets.values()), None)
+        asset_label = entry.get("asset_label") or link_target or "unlabelled-asset"
+        sanitized = {
+            "tenant_id": entry.get("tenant_id"),
+            "entity_type": entry.get("entity_type"),
+            "asset_label": asset_label,
+            "link_target": link_target,
+            "recipes": list(entry.get("recipes", [])),
+            "raw_payload": dict(entry.get("raw_payload", {})),
+            "normalized_payload": dict(entry.get("normalized_payload", {})),
+            "dik_map": dict(entry.get("dik_map", {})),
+            "edge_targets": edge_targets,
+        }
+        self.ingestions.append(sanitized)
+
+    def summary(self) -> Dict[str, object]:
+        """Return an aggregate summary of the current graph and ingestions."""
+        return build_summary(self.service, self.ingestions, self.audit_log)
+
+
+state = AppState()
+app = FastAPI(title="Syntin DIK Graph API", version="0.1.0")
+UI_DIR = Path(__file__).resolve().parent / "ui"
+
+if UI_DIR.exists():
+    app.mount("/ui", StaticFiles(directory=UI_DIR), name="ui")
+
+
+def _ensure_recipes(recipes: Optional[List[RecipeModel]], payload: Dict[str, str]) -> Iterable[KeyRecipe]:
+    if recipes:
+        return [recipe.to_recipe() for recipe in recipes]
+    return [KeyRecipe(name=field, fields=(field,)) for field in payload.keys()]
+
+
+def _to_ingest_response(result: IngestionResult) -> IngestResponse:
+    return IngestResponse(
+        normalized_payload=dict(result.normalized_payload),
+        dik_map=dict(result.dik_map),
+        edges=[EdgeModel.from_edge(edge) for edge in result.edges],
+    )
+
+
+def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
+    """Derive a graph network payload (nodes + links) from the summary."""
+    nodes: Dict[str, Dict[str, object]] = {}
+    graph = summary.get("graph", {})
+
+    # Asset nodes seeded from graph assets.
+    for asset in graph.get("assets", []):
+        link_target = asset.get("link_target")
+        if not link_target:
+            continue
+        labels = {source.get("asset_label") for source in asset.get("sources", []) if source.get("asset_label")}
+        label = next(iter(labels), link_target.split("::")[-1])
+        nodes[link_target] = {
+            "id": link_target,
+            "label": label,
+            "type": "asset",
+            "tenants": asset.get("tenants", []),
+            "dik_count": asset.get("dik_count"),
+        }
+
+    # DIK nodes with tenant context.
+    for tenant in summary.get("tenants", []):
+        tenant_id = tenant.get("tenant_id")
+        for record in tenant.get("records", []):
+            asset_label = record.get("asset_label")
+            edge_targets = record.get("edge_targets", {})
+            for recipe_name, dik in (record.get("dik_map") or {}).items():
+                node = nodes.setdefault(
+                    dik,
+                    {
+                        "id": dik,
+                        "label": recipe_name,
+                        "type": "dik",
+                        "tenant_id": tenant_id,
+                        "asset_label": asset_label,
+                        "recipes": [],
+                    },
+                )
+                recipes = set(node.get("recipes", []))
+                recipes.add(recipe_name)
+                node["recipes"] = sorted(recipes)
+                node["tenant_id"] = tenant_id
+                node["asset_label"] = asset_label
+                target = edge_targets.get(recipe_name)
+                if target and target not in nodes:
+                    nodes[target] = {
+                        "id": target,
+                        "label": target.split("::")[-1],
+                        "type": "asset" if target.startswith("asset::") else "link",
+                        "tenants": [],
+                        "dik_count": 0,
+                    }
+
+    links = [
+        {
+            "source": edge.get("source"),
+            "target": edge.get("target"),
+            "type": edge.get("edge_type"),
+            "metadata": edge.get("metadata", {}),
+        }
+        for edge in graph.get("edges", [])
+    ]
+
+    return {"nodes": list(nodes.values()), "links": links}
+
+
+@app.get("/", response_class=HTMLResponse)
+def index() -> str:
+    """Serve the interactive UI for exploring the graph."""
+    index_path = UI_DIR / "index.html"
+    if not index_path.exists():
+        return "<h1>UI assets missing</h1>"
+    return index_path.read_text(encoding="utf-8")
+
+
+@app.post("/keys/register")
+def register_key(request: KeyRegistrationRequest) -> Dict[str, str]:
+    """Register key material for a descriptor."""
+    descriptor = request.to_descriptor()
+    state.key_manager.register_key(descriptor, request.material.encode("utf-8"))
+    return {"status": "registered"}
+
+
+@app.post("/ingest", response_model=IngestResponse)
+def ingest(request: IngestRequest) -> IngestResponse:
+    """Run the ingestion workflow for the provided payload."""
+    descriptor = request.key_descriptor.to_descriptor()
+    try:
+        service_recipes = tuple(_ensure_recipes(request.recipes, request.payload))
+        result = state.service.ingest(
+            tenant_id=request.tenant_id,
+            entity_type=request.entity_type,
+            key_descriptor=descriptor,
+            raw_payload=request.payload,
+            recipes=service_recipes,
+            link_target=request.link_target,
+        )
+    except KeyNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    response = _to_ingest_response(result)
+    edge_targets = {}
+    for edge in result.edges:
+        recipe_name = (edge.metadata or {}).get("recipe")
+        if recipe_name:
+            edge_targets[recipe_name] = edge.target
+    state.record_ingestion(
+        {
+            "tenant_id": request.tenant_id,
+            "entity_type": request.entity_type,
+            "asset_label": request.asset_label,
+            "link_target": request.link_target,
+            "recipes": [recipe.name for recipe in service_recipes],
+            "raw_payload": dict(request.payload),
+            "normalized_payload": dict(response.normalized_payload),
+            "dik_map": dict(response.dik_map),
+            "edge_targets": edge_targets,
+        }
+    )
+    return response
+
+
+@app.get("/graph/edges")
+def list_edges() -> Dict[str, Sequence[EdgeModel]]:
+    """Return all edges currently stored."""
+    edges = [EdgeModel.from_edge(edge) for edge in state.graph_store.edges]
+    return {"edges": edges}
+
+
+@app.get("/graph/nodes/{node}/neighbors")
+def list_neighbors(node: str) -> Dict[str, Sequence[EdgeModel]]:
+    """Return neighbors for a specific node."""
+    edges = [EdgeModel.from_edge(edge) for edge in state.graph_store.neighbors(node)]
+    return {"edges": edges}
+
+
+@app.get("/graph/network")
+def get_graph_network() -> Dict[str, object]:
+    """Return a D3-friendly view of the current graph."""
+    summary = state.summary()
+    return _network_from_summary(summary)
+
+
+@app.get("/audit")
+def get_audit_records() -> Dict[str, Sequence[AuditRecordModel]]:
+    """Return audit records captured during ingestion."""
+    records = [AuditRecordModel.from_record(record) for record in state.audit_log]
+    return {"records": records}
+
+
+@app.post("/reset")
+def reset_state() -> Dict[str, str]:
+    """Reset in-memory state (intended for development and tests)."""
+    state.reset()
+    return {"status": "reset"}
+
+
+@app.post("/demo/populate")
+def populate_demo(seed: int = 42) -> Dict[str, object]:
+    """Populate the in-memory stores with a multi-tenant demo dataset."""
+    state.reset()
+    summary = load_demo_dataset(
+        state.service,
+        state.key_manager,
+        seed=seed,
+        on_ingest=state.record_ingestion,
+    )
+    return summary
+
+
+@app.get("/report/summary")
+def get_summary() -> Dict[str, object]:
+    """Return the current aggregate summary across tenants and graph."""
+    return state.summary()
