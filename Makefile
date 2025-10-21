@@ -4,8 +4,9 @@ SHELL := /bin/bash
 VENV := .venv
 PYTHON := python3
 VENV_PYTHON := $(VENV)/bin/python
+UI_DIR := syntin_dik/ingest/ui
 
-.PHONY: bootstrap lint test run-local run-graph
+.PHONY: bootstrap lint test run-local run-graph run-ui run
 
 bootstrap:
 	$(PYTHON) -m venv $(VENV)
@@ -58,3 +59,28 @@ run-graph:
 		pip install uvicorn; \
 	fi
 	uvicorn syntin_dik.ingest.api:app --host 127.0.0.1 --port 9000
+
+run-ui:
+	cd $(UI_DIR)
+	if [ ! -d node_modules ]; then \
+		npm install; \
+	fi
+	npm run dev -- --host 127.0.0.1 --port 5173
+
+run:
+	set -euo pipefail
+	if [ ! -d $(VENV) ]; then \
+		$(MAKE) bootstrap; \
+	fi
+	source $(VENV)/bin/activate
+	if ! command -v uvicorn >/dev/null 2>&1; then \
+		pip install uvicorn; \
+	fi
+	uvicorn syntin_dik.ingest.api:app --host 127.0.0.1 --port 9000 &
+	GRAPH_PID=$$!
+	trap 'kill $$GRAPH_PID 2>/dev/null || true' EXIT
+	cd $(UI_DIR)
+	if [ ! -d node_modules ]; then \
+		npm install; \
+	fi
+	npm run dev -- --host 127.0.0.1 --port 5173

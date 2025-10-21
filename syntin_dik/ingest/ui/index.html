@@ -1,113 +1,12 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Syntin DIK Explorer</title>
-    <link rel="stylesheet" href="/ui/styles.css" />
-    <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js" defer></script>
   </head>
   <body>
-    <header class="app-header">
-      <div class="branding">
-        <h1>Syntin DIK Explorer</h1>
-        <p>Inspect tenant payloads, DIKs, and the anonymized graph.</p>
-      </div>
-      <div class="actions">
-        <button id="populate-demo" type="button">Populate Demo</button>
-        <button id="reset-state" type="button">Reset</button>
-        <button id="refresh-summary" type="button">Refresh</button>
-      </div>
-    </header>
-
-    <nav class="view-tabs">
-      <button type="button" data-view="tenants" class="active">Tenants</button>
-      <button type="button" data-view="graph">Graph</button>
-      <button type="button" data-view="asset">Linked Asset</button>
-      <button type="button" data-view="audit">Audit</button>
-    </nav>
-
-    <main>
-      <section id="status-banner" class="status-banner hidden"></section>
-
-      <section id="tenants-view" class="view active">
-        <div class="placeholder">
-          <p>No ingestions yet. Populate the demo or post to <code>/ingest</code>.</p>
-        </div>
-      </section>
-
-      <section id="graph-view" class="view">
-        <div id="graph-shell" class="graph-shell">
-          <div id="graph-canvas" class="graph-canvas">
-            <div class="graph-overlay" id="graph-overlay">
-              <details class="overlay-section" open>
-                <summary>Legend</summary>
-                <ul>
-                  <li><span class="legend-swatch asset"></span>Asset Anchor</li>
-                  <li><span class="legend-swatch person"></span>Person Node</li>
-                  <li><span class="legend-swatch link"></span>Derived Link</li>
-                  <li><span class="legend-swatch tenant"></span>Tenant Cluster</li>
-                </ul>
-                <div class="legend-recipes" id="legend-recipes"></div>
-              </details>
-              <details class="overlay-section" open>
-                <summary>Recipes</summary>
-                <div id="recipe-filters" class="recipe-filters placeholder">
-                  <p>Loading recipes…</p>
-                </div>
-              </details>
-              <details class="overlay-section" open>
-                <summary>Tenants</summary>
-                <div id="tenant-filters" class="tenant-filters placeholder">
-                  <p>Loading tenants…</p>
-                </div>
-              </details>
-              <div class="overlay-actions">
-                <button type="button" data-action="zoom-in" title="Zoom In">+</button>
-                <button type="button" data-action="zoom-out" title="Zoom Out">−</button>
-                <button type="button" data-action="zoom-reset" title="Reset View">⟳</button>
-                <label class="toggle-assets" title="Toggle asset anchors">
-                  <input type="checkbox" id="toggle-assets" checked />
-                  Anchors
-                </label>
-              </div>
-            </div>
-            <div class="placeholder" id="graph-placeholder">
-              <p>Graph edges will appear once ingestions have been processed.</p>
-            </div>
-          </div>
-          <aside id="graph-selection" class="selection-panel hidden"></aside>
-        </div>
-      </section>
-
-      <section id="audit-view" class="view">
-        <div class="placeholder">
-          <p>The audit trail will populate after ingestions run.</p>
-        </div>
-      </section>
-
-      <section id="asset-view" class="view">
-        <div class="asset-controls">
-          <label for="asset-select">Choose a linked asset:</label>
-          <select id="asset-select">
-            <option value="">Select an asset</option>
-          </select>
-        </div>
-        <div id="asset-summary" class="asset-summary placeholder">
-          <p>Select an asset to explore its linked tenants and identifiers.</p>
-        </div>
-        <div id="asset-tabs" class="asset-tabs hidden">
-          <div class="asset-tab-buttons" id="asset-tab-buttons"></div>
-          <div class="asset-tab-content" id="asset-tab-content"></div>
-        </div>
-        <div id="asset-canvas" class="asset-canvas">
-          <div class="placeholder">
-            <p>No asset selected.</p>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <script type="module" src="/ui/app.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
