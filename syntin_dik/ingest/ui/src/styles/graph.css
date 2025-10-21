@@ -1,0 +1,157 @@
+.graph-layout {
+  display: grid;
+  gap: var(--spacing-md);
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 26vw, 380px);
+}
+
+@media (max-width: 1100px) {
+  .graph-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.graph-canvas {
+  position: relative;
+  min-height: clamp(620px, calc(100vh - 260px), 860px);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.graph-canvas svg {
+  width: 100%;
+  height: 100%;
+}
+
+.graph-overlay {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 280px;
+  pointer-events: none;
+}
+
+.graph-overlay details {
+  pointer-events: auto;
+  background: rgba(248, 250, 252, 0.98);
+  border-radius: var(--radius-md);
+  padding: 0.75rem;
+  box-shadow: var(--shadow-md);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.overlay-section {
+  margin: 0;
+}
+
+.graph-overlay summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: var(--font-size-sm);
+}
+
+.overlay-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  pointer-events: auto;
+}
+
+.graph-link {
+  transition: stroke-opacity 0.2s ease, stroke-width 0.2s ease;
+}
+
+.graph-link.dimmed {
+  stroke-opacity: 0.12 !important;
+}
+
+.graph-link.highlighted {
+  stroke-opacity: 1 !important;
+  stroke-width: 2.6 !important;
+}
+
+.graph-node circle {
+  transition: stroke-width 0.2s ease, opacity 0.2s ease;
+}
+
+.graph-node.dimmed {
+  opacity: 0.25;
+}
+
+.graph-node.highlighted circle {
+  stroke: var(--color-warning);
+  stroke-width: 3;
+}
+
+.legend-subtitle {
+  margin: 0.35rem 0 0.25rem;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-subtle);
+}
+
+.legend-content {
+  display: grid;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-sm);
+}
+
+.legend-group {
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.7rem;
+  box-shadow: var(--shadow-sm);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.legend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.4rem 0.6rem;
+  margin-top: 0.4rem;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.legend-item__label {
+  white-space: nowrap;
+}
+
+.legend-item .legend-swatch,
+.legend-item .chip-swatch,
+.legend-swatch {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 0.2rem;
+}
+
+.legend-swatch.asset {
+  background: var(--color-primary);
+}
+
+.legend-swatch.person {
+  background: var(--color-success);
+}
+
+.legend-swatch.link {
+  background: #6366f1;
+}
+
+.legend-swatch.tenant {
+  background: #fb923c;
+}
