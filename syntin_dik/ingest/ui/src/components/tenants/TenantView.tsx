@@ -30,8 +30,8 @@ type RecordTableProps = {
 };
 
 const RecordTable = ({ tenant, onExplore }: RecordTableProps) => (
-  <div className="table-wrapper">
-    <table>
+  <div className="table-wrapper card card--bordered">
+    <table className="table">
       <thead>
         <tr>
           <th>Asset Label</th>
@@ -61,7 +61,7 @@ const RecordTable = ({ tenant, onExplore }: RecordTableProps) => (
               <BehaviorList behaviors={record.behaviors} />
             </td>
             <td>
-              <button type="button" className="person-graph" onClick={() => onExplore(record)}>
+              <button type="button" className="btn btn--ghost btn--xs" onClick={() => onExplore(record)}>
                 Explore
               </button>
             </td>
@@ -79,7 +79,7 @@ const TenantCard = ({
   tenant: TenantSummary;
   onExplore: (record: TenantRecord) => void;
 }) => (
-  <article className="tenant-card">
+  <article className="tenant-card card card--elevated">
     <header>
       <h3>{tenant.tenant_id}</h3>
     </header>

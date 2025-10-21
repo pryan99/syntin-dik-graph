@@ -38,27 +38,29 @@ const AssetPanel = ({
 }) => {
   const assetSummary = summary?.graph?.assets?.find((asset) => asset.link_target === node.id);
   return (
-    <div>
-      <h3>{node.label || node.id}</h3>
-      <div className="asset-summary-grid">
-        <span>
-          <strong>Tenants:</strong> {assetSummary?.tenants?.join(", ") || node.tenants?.join(", ") || "—"}
-        </span>
-        <span>
-          <strong>DIK Count:</strong> {assetSummary?.dik_count ?? node.dik_count ?? "—"}
-        </span>
-        <span>
-          <strong>Behaviors:</strong> {node.behavior_count ?? "—"}
-        </span>
+    <div className="selection-stack">
+      <div>
+        <h3>{node.label || node.id}</h3>
+        <div className="meta-grid">
+          <span className="meta-item">
+            <strong>Tenants:</strong> {assetSummary?.tenants?.join(", ") || node.tenants?.join(", ") || "—"}
+          </span>
+          <span className="meta-item">
+            <strong>DIKs:</strong> {assetSummary?.dik_count ?? node.dik_count ?? "—"}
+          </span>
+          <span className="meta-item">
+            <strong>Behaviors:</strong> {node.behavior_count ?? "—"}
+          </span>
+        </div>
       </div>
-      <section>
+      <section className="selection-section">
         <h4>Recent Behaviors</h4>
         {renderBehaviorSamples(node.behavior_count, node.behaviors)}
       </section>
-      <section>
+      <section className="selection-section">
         <h4>DIK Samples</h4>
         {assetSummary?.sources?.length ? (
-          <ul>
+          <ul className="behavior-list">
             {assetSummary.sources.slice(0, 5).map((source, idx) => (
               <li key={`${source.dik}-${idx}`}>
                 <code>{source.dik}</code> — {source.tenant_id} ({source.recipe})
@@ -74,23 +76,25 @@ const AssetPanel = ({
 };
 
 const PersonPanel = ({ node }: { node: FilteredGraph["nodes"][number] }) => (
-  <div>
-    <h3>{node.label || node.id}</h3>
-    <div className="asset-summary-grid">
-      <span>
-        <strong>Tenant:</strong> {node.tenant_id || "—"}
-      </span>
-      <span>
-        <strong>Entity Types:</strong> {node.entity_types?.join(", ") || node.entity_type || "—"}
-      </span>
-      <span>
-        <strong>Assets:</strong> {node.asset_ids?.length ? node.asset_ids.join(", ") : "—"}
-      </span>
-      <span>
-        <strong>Behaviors:</strong> {node.behavior_count ?? "—"}
-      </span>
+  <div className="selection-stack">
+    <div>
+      <h3>{node.label || node.id}</h3>
+      <div className="meta-grid">
+        <span className="meta-item">
+          <strong>Tenant:</strong> {node.tenant_id || "—"}
+        </span>
+        <span className="meta-item">
+          <strong>Entity Types:</strong> {node.entity_types?.join(", ") || node.entity_type || "—"}
+        </span>
+        <span className="meta-item">
+          <strong>Assets:</strong> {node.asset_ids?.length ? node.asset_ids.join(", ") : "—"}
+        </span>
+        <span className="meta-item">
+          <strong>Behaviors:</strong> {node.behavior_count ?? "—"}
+        </span>
+      </div>
     </div>
-    <section>
+    <section className="selection-section">
       <h4>Recipes</h4>
       {node.recipes?.length ? (
         <ul>
@@ -102,7 +106,7 @@ const PersonPanel = ({ node }: { node: FilteredGraph["nodes"][number] }) => (
         <p>No recipes associated.</p>
       )}
     </section>
-    <section>
+    <section className="selection-section">
       <h4>Behavior Samples</h4>
       {renderBehaviorSamples(node.behavior_count, node.behaviors)}
     </section>
@@ -112,10 +116,8 @@ const PersonPanel = ({ node }: { node: FilteredGraph["nodes"][number] }) => (
 export const SelectionPanel = ({ selectedNodeId, graph, summary }: SelectionPanelProps) => {
   if (!selectedNodeId) {
     return (
-      <aside className="selection-panel hidden">
-        <div className="placeholder">
-          <p>Select a node to explore details.</p>
-        </div>
+      <aside className="selection-panel card card--muted">
+        <p>Select a node to explore details.</p>
       </aside>
     );
   }
@@ -123,16 +125,14 @@ export const SelectionPanel = ({ selectedNodeId, graph, summary }: SelectionPane
   const node = graph.nodes.find((entry) => entry.id === selectedNodeId);
   if (!node) {
     return (
-      <aside className="selection-panel hidden">
-        <div className="placeholder">
-          <p>No details available for the selected node.</p>
-        </div>
+      <aside className="selection-panel card card--muted">
+        <p>No details available for the selected node.</p>
       </aside>
     );
   }
 
   return (
-    <aside className="selection-panel">
+    <aside className="selection-panel card card--elevated">
       {node.type === "asset" ? <AssetPanel node={node} summary={summary} /> : <PersonPanel node={node} />}
     </aside>
   );

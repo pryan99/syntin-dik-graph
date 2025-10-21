@@ -14,6 +14,7 @@ export const GraphView = () => {
     activeRecipes,
     availableTenants,
     activeTenants,
+    tenantColors,
     setActiveRecipes,
     setActiveTenants,
     showAnchors,
@@ -63,10 +64,10 @@ export const GraphView = () => {
 
   return (
     <section className="view active">
-      <div className="graph-shell">
+      <div className="graph-layout">
         <GraphCanvas ref={canvasRef} graph={filteredGraph} highlightedNodeId={highlightedNodeId} onHighlight={handleNodeClick}>
           <div className="graph-overlay">
-            <GraphLegend recipes={overlayRecipes} />
+            <GraphLegend recipes={overlayRecipes} tenantColors={tenantColors} />
             <GraphFilters
               availableRecipes={availableRecipes}
               activeRecipes={activeRecipes}
@@ -74,6 +75,7 @@ export const GraphView = () => {
               activeTenants={activeTenants}
               onRecipesChange={setActiveRecipes}
               onTenantsChange={setActiveTenants}
+              tenantColors={tenantColors}
             />
             <GraphToolbar
               onZoomIn={handleZoomIn}

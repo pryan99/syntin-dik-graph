@@ -8,16 +8,16 @@ type GraphToolbarProps = {
 
 export const GraphToolbar = ({ onZoomIn, onZoomOut, onReset, showAnchors, onToggleAnchors }: GraphToolbarProps) => (
   <div className="overlay-actions">
-    <button type="button" title="Zoom In" onClick={onZoomIn}>
+    <button type="button" title="Zoom In" onClick={onZoomIn} className="btn btn--icon btn--ghost">
       +
     </button>
-    <button type="button" title="Zoom Out" onClick={onZoomOut}>
+    <button type="button" title="Zoom Out" onClick={onZoomOut} className="btn btn--icon btn--ghost">
       −
     </button>
-    <button type="button" title="Reset View" onClick={onReset}>
+    <button type="button" title="Reset View" onClick={onReset} className="btn btn--icon btn--ghost">
       ⟳
     </button>
-    <label className="toggle-assets" title="Toggle asset anchors">
+    <label className="filter-option" title="Toggle asset anchors">
       <input
         type="checkbox"
         checked={showAnchors}

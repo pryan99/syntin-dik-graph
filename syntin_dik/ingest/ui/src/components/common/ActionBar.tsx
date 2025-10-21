@@ -29,6 +29,7 @@ export const ActionBar = () => {
     <div className="action-bar">
       <button
         type="button"
+        className="btn btn--accent"
         onClick={() =>
           handle(
             populateDemo,
@@ -41,6 +42,7 @@ export const ActionBar = () => {
       </button>
       <button
         type="button"
+        className="btn btn--ghost"
         onClick={() =>
           handle(
             resetDemo,
@@ -53,6 +55,7 @@ export const ActionBar = () => {
       </button>
       <button
         type="button"
+        className="btn btn--primary"
         onClick={() =>
           handle(
             refresh,

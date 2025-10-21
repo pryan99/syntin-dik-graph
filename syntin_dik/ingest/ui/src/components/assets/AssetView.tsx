@@ -136,16 +136,16 @@ export const AssetView = () => {
       </div>
       {activeAssetId ? (
         <>
-          <div className="asset-summary">
+          <div className="asset-summary card card--elevated">
             <h3>{assetSummary?.link_target ?? activeAssetId}</h3>
-            <div className="asset-summary-grid">
-              <span>
+            <div className="meta-grid">
+              <span className="meta-item">
                 <strong>Tenants:</strong> {assetSummary?.tenants?.join(", ") || "—"}
               </span>
-              <span>
+              <span className="meta-item">
                 <strong>DIKs:</strong> {assetSummary?.dik_count ?? "—"}
               </span>
-              <span>
+              <span className="meta-item">
                 <strong>Sources:</strong> {assetRecords.length}
               </span>
             </div>
@@ -156,14 +156,14 @@ export const AssetView = () => {
                 <button
                   key={tenantId}
                   type="button"
-                  className={tenantId === selectedTab ? "active" : ""}
+                  className={`asset-tab-button ${tenantId === selectedTab ? "active" : ""}`}
                   onClick={() => setActiveTenantTab(tenantId)}
                 >
                   {tenantId}
                 </button>
               ))}
             </div>
-            <div className="asset-tab-content">
+            <div className="asset-tab-content card card--bordered">
               {tenantTabs.map((tenantId) => (
                 <div
                   key={tenantId}
@@ -171,19 +171,19 @@ export const AssetView = () => {
                   data-tenant={tenantId}
                 >
                   {(groupedByTenant.get(tenantId) || []).map((record, idx) => (
-                    <article className="asset-card" key={`${tenantId}-${idx}`}>
+                    <article className="asset-card card card--bordered" key={`${tenantId}-${idx}`}>
                       <header>
                         <h4>{record.asset_label || record.record_id || `Record ${idx + 1}`}</h4>
                         <span>{record.recipes?.join(", ") || "—"}</span>
                       </header>
-                      <div className="asset-summary-grid">
-                        <span>
+                      <div className="meta-grid">
+                        <span className="meta-item">
                           <strong>Entity:</strong> {record.entity_type || "—"}
                         </span>
-                        <span>
+                        <span className="meta-item">
                           <strong>Link Target:</strong> {record.link_target || "—"}
                         </span>
-                        <span>
+                        <span className="meta-item">
                           <strong>Behaviors:</strong> {(record.behaviors || []).length}
                         </span>
                       </div>
@@ -194,7 +194,7 @@ export const AssetView = () => {
               ))}
             </div>
           </div>
-          <div className="asset-canvas">
+          <div className="asset-canvas card card--elevated">
             {assetGraph.links.length ? (
               <GraphCanvas
                 graph={assetGraph}
@@ -209,7 +209,7 @@ export const AssetView = () => {
           </div>
         </>
       ) : (
-        <div className="placeholder">
+        <div className="card card--muted">
           <p>Select an asset to explore its linked tenants and identifiers.</p>
         </div>
       )}

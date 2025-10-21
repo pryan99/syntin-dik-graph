@@ -13,6 +13,29 @@ import { fetchNetworkAfterPopulate, resetDemo as resetDemoApi } from "@api/demo"
 import type { NetworkGraph, NetworkLink, NetworkNode, SummaryResponse } from "@types/api";
 import { toRecipeKey } from "@utils/format";
 
+const TENANT_PALETTE = [
+  "#1f6feb",
+  "#0ea5e9",
+  "#6366f1",
+  "#8b5cf6",
+  "#ec4899",
+  "#f97316",
+  "#22d3ee",
+  "#14b8a6",
+  "#34d399",
+  "#f59e0b",
+  "#a855f7",
+  "#ef4444",
+];
+
+const tenantColorForIndex = (index: number): string => {
+  if (index < TENANT_PALETTE.length) {
+    return TENANT_PALETTE[index];
+  }
+  const hue = (index * 47) % 360;
+  return `hsl(${hue}, 70%, 52%)`;
+};
+
 export type FilteredGraph = {
   nodes: NetworkNode[];
   links: NetworkLink[];
@@ -32,6 +55,7 @@ type GraphState = {
   showAnchors: boolean;
   selectedAssetId: string | null;
   highlightedNodeId: string | null;
+  tenantColors: Record<string, string>;
 };
 
 type ApplyDataPayload = {
@@ -41,6 +65,7 @@ type ApplyDataPayload = {
   activeRecipes: string[];
   availableTenants: string[];
   activeTenants: string[];
+  tenantColors: Record<string, string>;
 };
 
 type GraphAction =
@@ -65,6 +90,7 @@ const initialState: GraphState = {
   showAnchors: true,
   selectedAssetId: null,
   highlightedNodeId: null,
+  tenantColors: {},
 };
 
 const graphReducer = (state: GraphState, action: GraphAction): GraphState => {
@@ -82,6 +108,7 @@ const graphReducer = (state: GraphState, action: GraphAction): GraphState => {
         activeRecipes: action.payload.activeRecipes,
         availableTenants: action.payload.availableTenants,
         activeTenants: action.payload.activeTenants,
+        tenantColors: action.payload.tenantColors,
       };
     case "setActiveRecipes":
       return { ...state, activeRecipes: action.active };
@@ -139,12 +166,21 @@ const deriveAvailableTenants = (summary: SummaryResponse | null): string[] => {
   return Array.from(tenants).sort();
 };
 
+const assignTenantColors = (tenants: string[]): Record<string, string> => {
+  const colors: Record<string, string> = {};
+  tenants.forEach((tenantId, index) => {
+    colors[tenantId] = tenantColorForIndex(index);
+  });
+  return colors;
+};
+
 const filterNetwork = (
   network: NetworkGraph | null,
   activeRecipes: string[],
   availableRecipes: string[],
   activeTenants: string[],
   availableTenants: string[],
+  tenantColors: Record<string, string>,
   showAnchors: boolean,
 ): FilteredGraph => {
   if (!network) {
@@ -234,7 +270,17 @@ const filterNetwork = (
     if (!showAnchors && node.type === "asset") {
       return;
     }
-    filteredNodes.push({ ...node });
+    const decorated: NetworkNode & { color?: string } = { ...node };
+    if (node.type !== "asset") {
+      const tenantColor = node.tenant_id ? tenantColors[node.tenant_id] : undefined;
+      const fallbackColor = !tenantColor && Array.isArray(node.tenants) && node.tenants.length
+        ? tenantColors[node.tenants[0]]
+        : undefined;
+      if (tenantColor || fallbackColor) {
+        decorated.color = tenantColor || fallbackColor;
+      }
+    }
+    filteredNodes.push(decorated);
     if (node.type === "asset") {
       assetIds.push(node.id);
     }
@@ -275,6 +321,7 @@ export const GraphDataProvider = ({ children }: { children: ReactNode }) => {
         state.availableRecipes,
         state.activeTenants,
         state.availableTenants,
+        state.tenantColors,
         state.showAnchors,
       ),
     [
@@ -283,6 +330,7 @@ export const GraphDataProvider = ({ children }: { children: ReactNode }) => {
       state.availableRecipes,
       state.activeTenants,
       state.availableTenants,
+      state.tenantColors,
       state.showAnchors,
     ],
   );
@@ -307,6 +355,7 @@ export const GraphDataProvider = ({ children }: { children: ReactNode }) => {
         }
         const availableRecipes = deriveAvailableRecipes(network);
         const availableTenants = deriveAvailableTenants(summary);
+        const tenantColors = assignTenantColors(availableTenants);
         dispatch({
           type: "applyData",
           payload: {
@@ -316,6 +365,7 @@ export const GraphDataProvider = ({ children }: { children: ReactNode }) => {
             activeRecipes: availableRecipes,
             availableTenants,
             activeTenants: availableTenants,
+            tenantColors,
           },
         });
         dispatch({ type: "setError", value: null });
@@ -343,6 +393,7 @@ export const GraphDataProvider = ({ children }: { children: ReactNode }) => {
       const [summary, network] = await Promise.all([fetchSummary(), fetchNetwork()]);
       const availableRecipes = deriveAvailableRecipes(network);
       const availableTenants = deriveAvailableTenants(summary);
+      const tenantColors = assignTenantColors(availableTenants);
       const activeRecipes = state.activeRecipes.filter((value) => availableRecipes.includes(value));
       const activeTenants = state.activeTenants.filter((value) => availableTenants.includes(value));
       dispatch({
@@ -354,6 +405,7 @@ export const GraphDataProvider = ({ children }: { children: ReactNode }) => {
           activeRecipes: activeRecipes.length ? activeRecipes : availableRecipes,
           availableTenants,
           activeTenants: activeTenants.length ? activeTenants : availableTenants,
+          tenantColors,
         },
       });
       dispatch({ type: "setError", value: null });
@@ -373,6 +425,7 @@ export const GraphDataProvider = ({ children }: { children: ReactNode }) => {
       const { summary, network } = await fetchNetworkAfterPopulate(seed);
       const availableRecipes = deriveAvailableRecipes(network);
       const availableTenants = deriveAvailableTenants(summary);
+      const tenantColors = assignTenantColors(availableTenants);
       dispatch({
         type: "applyData",
         payload: {
@@ -382,6 +435,7 @@ export const GraphDataProvider = ({ children }: { children: ReactNode }) => {
           activeRecipes: availableRecipes,
           availableTenants,
           activeTenants: availableTenants,
+          tenantColors,
         },
       });
       dispatch({ type: "setSelectedAsset", value: null });
@@ -410,6 +464,7 @@ export const GraphDataProvider = ({ children }: { children: ReactNode }) => {
           activeRecipes: [],
           availableTenants: [],
           activeTenants: [],
+          tenantColors: {},
         },
       });
       dispatch({ type: "setSelectedAsset", value: null });

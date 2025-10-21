@@ -19,12 +19,12 @@ export const ViewTabs = () => {
   );
 
   return (
-    <nav className="view-tabs" aria-label="Primary">
+    <nav className="tabs" aria-label="Primary">
       {VIEWS.map((view) => (
         <button
           key={view.id}
           type="button"
-          className={view.id === activeView ? "active" : ""}
+          className={`tab ${view.id === activeView ? "is-active" : ""}`}
           onClick={() => handleClick(view.id)}
         >
           {view.label}

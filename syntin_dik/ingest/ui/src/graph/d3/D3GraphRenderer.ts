@@ -16,6 +16,10 @@ const linkStroke = (link: NetworkLink) => {
 };
 
 const nodeColor = (node: NetworkNode) => {
+  const tinted = (node as NetworkNode & { color?: string }).color;
+  if (tinted) {
+    return tinted;
+  }
   if (node.type === "asset") {
     return ASSET_COLOR;
   }

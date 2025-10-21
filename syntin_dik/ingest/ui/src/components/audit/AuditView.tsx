@@ -19,14 +19,14 @@ export const AuditView = () => {
 
   return (
     <section className="view active">
-      <div className="asset-summary">
+      <div className="card card--elevated">
         <div className="flex-between">
           <h2>Audit Trail</h2>
           <span className="text-muted">{audit.event_count} events</span>
         </div>
       </div>
-      <div className="table-wrapper">
-        <table className="audit-table">
+      <div className="table-wrapper card card--bordered">
+        <table className="table audit-table">
           <thead>
             <tr>
               <th>Subject</th>
