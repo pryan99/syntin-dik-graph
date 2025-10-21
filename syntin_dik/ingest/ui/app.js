@@ -1,6 +1,7 @@
 const tenantsView = document.getElementById("tenants-view");
 const graphCanvas = document.getElementById("graph-canvas");
-const graphAssets = document.getElementById("graph-assets");
+const graphSelection = document.getElementById("graph-selection");
+const graphPlaceholder = document.getElementById("graph-placeholder");
 const graphView = document.getElementById("graph-view");
 const auditView = document.getElementById("audit-view");
 const statusBanner = document.getElementById("status-banner");
@@ -26,8 +27,10 @@ const recipeColors = {
   email: "#2563eb",
   phone: "#0f766e",
   name: "#7c3aed",
+  "name-email": "#22d3ee",
   "email-phone": "#f59e0b",
   "name-phone": "#ec4899",
+  "name-email-phone": "#84cc16",
 };
 
 let summary = null;
@@ -38,12 +41,19 @@ let availableTenants = new Set();
 let activeTenants = new Set();
 let showAssetNodes = true;
 let highlightedNodeId = null;
-let highlightedAssetId = null;
 let zoomHandler = null;
 let svgRoot = null;
 let zoomContainer = null;
 let currentDimensions = { width: 900, height: 600 };
 let selectedAssetId = "";
+let latestGraphSummary = null;
+let latestNetworkData = null;
+let latestFilteredGraph = null;
+let currentNodeSelection = null;
+let currentLinkSelection = null;
+let currentGraphData = { nodes: [], links: [] };
+let selectedPersonNodeData = null;
+let selectedAssetNodeData = null;
 
 function setStatus(message, type = "info") {
   if (!message) {
@@ -146,6 +156,29 @@ function colorForRecipe(recipe) {
   return recipeColors[key] || "#94a3b8";
 }
 
+function recipesFromMetadata(metadata) {
+  if (!metadata) {
+    return [];
+  }
+  const values = [];
+  const primary = toRecipeKey(metadata.recipe);
+  if (primary) {
+    values.push(primary);
+  }
+  if (Array.isArray(metadata.recipes)) {
+    metadata.recipes
+      .map((name) => toRecipeKey(name))
+      .filter((value) => Boolean(value) && !values.includes(value))
+      .forEach((value) => values.push(value));
+  }
+  return values;
+}
+
+function primaryRecipe(metadata) {
+  const values = recipesFromMetadata(metadata);
+  return values.length ? values[0] : null;
+}
+
 function renderTenants(tenants = []) {
   if (!tenants.length) {
     tenantsView.innerHTML = `
@@ -159,16 +192,16 @@ function renderTenants(tenants = []) {
   const fragments = tenants.map((tenant) => {
     const records = tenant.records
       .map((record) => {
-        const targets = record.edge_targets || {};
+        const entityType = record.entity_type || tenant.entity_type || "—";
         return `
           <tr>
             <td>${record.asset_label ?? "—"}</td>
             <td><code>${record.link_target ?? "—"}</code></td>
             <td>${Array.isArray(record.recipes) ? record.recipes.join(", ") : "—"}</td>
+            <td>${entityType}</td>
             <td>${jsonBlock(record.raw_payload || {})}</td>
             <td>${jsonBlock(record.normalized_payload || {})}</td>
             <td>${jsonBlock(record.dik_map || {})}</td>
-            <td>${Object.keys(targets).length ? jsonBlock(targets) : "—"}</td>
             <td>${renderBehaviors(record.behaviors || [])}</td>
             <td>
               <button type="button" class="person-graph" data-tenant="${tenant.tenant_id}" data-link="${record.link_target || ""}">
@@ -194,10 +227,10 @@ function renderTenants(tenants = []) {
                 <th>Asset Label</th>
                 <th>Link Target</th>
                 <th>Recipes</th>
+                <th>Entity Type</th>
                 <th>Raw Payload</th>
                 <th>Normalized Payload</th>
                 <th>DIKs</th>
-                <th>Edge Targets</th>
                 <th>Behaviors</th>
                 <th>Graph</th>
               </tr>
@@ -243,52 +276,275 @@ function attachTenantGraphHandlers() {
   });
 }
 
-function renderGraphAssets(assets = [], visibleAssetIds = null) {
-  const assetSet = visibleAssetIds instanceof Set ? visibleAssetIds : null;
-  const filteredAssets = assetSet
-    ? assets.filter((asset) => assetSet.has(asset.link_target))
-    : assets;
-
-  if (!filteredAssets.length) {
-    graphAssets.classList.add("placeholder");
-    graphAssets.innerHTML = "<p>No assets match the current filters.</p>";
+function updateSelectionPanel(assets = []) {
+  if (!graphSelection) {
     return;
   }
 
-  graphAssets.classList.remove("placeholder");
-  const items = filteredAssets
-    .map((asset) => {
-      const tenants = Array.isArray(asset.tenants) ? asset.tenants : [];
-      const tenantList = tenants.length ? tenants.join(", ") : "—";
-      const sources = Array.isArray(asset.sources) ? asset.sources : [];
-      const examples = sources
-        .slice(0, 3)
-        .map((source) => `<code>${source.dik.slice(0, 8)}…</code> (${source.tenant_id})`)
-        .join(" ");
+  if (selectedPersonNodeData) {
+    const content = buildPersonDetailPanel(selectedPersonNodeData);
+    if (content) {
+      graphSelection.classList.remove("hidden");
+      graphSelection.innerHTML = content;
+      return;
+    }
+  }
+
+  if (selectedAssetNodeData) {
+    const assetSummary = Array.isArray(assets)
+      ? assets.find((asset) => asset.link_target === selectedAssetNodeData.id)
+      : null;
+    const content = buildAssetDetailPanel(selectedAssetNodeData, assetSummary);
+    if (content) {
+      graphSelection.classList.remove("hidden");
+      graphSelection.innerHTML = content;
+      return;
+    }
+  }
+
+  graphSelection.classList.add("hidden");
+  graphSelection.innerHTML = "";
+}
+
+function buildPersonDetailPanel(personNode = null) {
+  if (!summary || !personNode || !personNode.tenant_id) {
+    return "";
+  }
+
+  const assetIds = Array.isArray(personNode.asset_ids)
+    ? personNode.asset_ids.filter((value) => Boolean(value))
+    : personNode.asset_ids
+      ? [personNode.asset_ids]
+      : [];
+
+  if (!assetIds.length) {
+    return "";
+  }
+
+  const recordsById = new Map();
+  assetIds.forEach((assetId) => {
+    collectTenantRecords(personNode.tenant_id, assetId).forEach((entry) => {
+      const recordId = entry.record.record_id || `${personNode.tenant_id}::${assetId}::${entry.index}`;
+      if (!recordsById.has(recordId)) {
+        recordsById.set(recordId, { ...entry, assetId });
+      }
+    });
+  });
+
+  const entries = Array.from(recordsById.values());
+  if (!entries.length) {
+    return "";
+  }
+
+  const aggregatedBehaviors = Array.isArray(personNode.behaviors) ? personNode.behaviors : [];
+  const behaviorSummary = aggregatedBehaviors.length
+    ? `
+      <section class="person-aggregate-behaviors">
+        <h5>Recent Behaviors</h5>
+        <ul>
+          ${aggregatedBehaviors
+            .slice(0, 5)
+            .map((behavior) => {
+              if (!behavior) {
+                return "";
+              }
+              const type = behavior.type || "event";
+              const detail = behavior.detail ? ` — ${behavior.detail}` : "";
+              let timestamp = "";
+              if (behavior.timestamp) {
+                const date = new Date(Number(behavior.timestamp) * 1000);
+                if (!Number.isNaN(date.valueOf())) {
+                  timestamp = ` @ ${date.toISOString().slice(0, 16)}`;
+                }
+              }
+              return `<li>${type}${detail}${timestamp}</li>`;
+            })
+            .join("")}
+        </ul>
+      </section>
+    `
+    : "";
+
+  const dikSets = entries.map(({ record }) => new Set(Object.values(record.dik_map || {}).map((value) => String(value))));
+  let sharedDiks = new Set();
+  if (dikSets.length > 1) {
+    sharedDiks = new Set(dikSets[0]);
+    for (let idx = 1; idx < dikSets.length; idx += 1) {
+      const current = dikSets[idx];
+      sharedDiks = new Set(Array.from(sharedDiks).filter((value) => current.has(value)));
+      if (!sharedDiks.size) {
+        break;
+      }
+    }
+  }
+
+  const sharedNote = sharedDiks.size
+    ? '<p class="person-detail-note">Shared DIKs across events are highlighted.</p>'
+    : "";
+
+  const recordSections = entries
+    .map(({ record, index, entityType, assetId }) => {
+      const recipes = Array.isArray(record.recipes) && record.recipes.length ? record.recipes.join(", ") : "—";
+      const dikEntries = Object.entries(record.dik_map || {});
+      const dikHtml = dikEntries.length
+        ? dikEntries
+            .map(([recipe, dikValue]) => {
+              if (!dikValue) {
+                return `<span class="dik-chip">${recipe}: —</span>`;
+              }
+              const valueStr = String(dikValue);
+              const shared = sharedDiks.has(valueStr);
+              const shortValue = valueStr.length > 16 ? `${valueStr.slice(0, 8)}…${valueStr.slice(-4)}` : valueStr;
+              const chipClass = shared ? "dik-chip shared" : "dik-chip";
+              return `<span class="${chipClass}" title="${valueStr}">${recipe}</span><code class="dik-hash">${shortValue}</code>`;
+            })
+            .join("")
+        : "<span class=\"dik-empty\">No DIKs generated.</span>";
+
+      const behaviorHtml = renderBehaviors(record.behaviors || []);
+      const payloadHtml = jsonBlock(record.raw_payload || {});
+      const recordTitle = record.record_id ? record.record_id : `Record ${index + 1}`;
+      const assetLabel = record.asset_label || assetId;
 
       return `
-        <div class="asset-item" data-asset-id="${asset.link_target}">
-          <h4>${asset.link_target}</h4>
-          <div class="meta">
-            ${headerMeta("Tenants", tenantList)}
-            ${headerMeta("DIKs", asset.dik_count)}
-          </div>
-          <div><strong>Samples:</strong> ${examples || "—"}</div>
-        </div>
+        <article class="person-record">
+          <header>
+            <h4>${recordTitle}</h4>
+            <div class="person-record-meta">
+              <span><strong>Asset:</strong> <code>${assetLabel}</code></span>
+              <span><strong>Recipes:</strong> ${recipes}</span>
+              <span><strong>Behaviors:</strong> ${Array.isArray(record.behaviors) ? record.behaviors.length : 0}</span>
+            </div>
+          </header>
+          <section class="person-record-diks">
+            <h5>DIKs</h5>
+            <div class="dik-collection">${dikHtml}</div>
+          </section>
+          <section class="person-record-behaviors">
+            <h5>Behaviors</h5>
+            ${behaviorHtml}
+          </section>
+          <section class="person-record-payload">
+            <h5>Raw Payload</h5>
+            ${payloadHtml}
+          </section>
+        </article>
       `;
     })
     .join("");
 
-  graphAssets.innerHTML = items;
-  highlightAssetItem(highlightedAssetId);
+  const headerLabel = personNode.label || "Person";
+  const entityTypesLabel = Array.isArray(personNode.entity_types) && personNode.entity_types.length
+    ? personNode.entity_types.join(", ")
+    : personNode.entity_type || "—";
+  const recipesSummary = Array.isArray(personNode.recipes) && personNode.recipes.length
+    ? personNode.recipes.join(", ")
+    : "—";
+
+  return `
+    <section class="person-detail">
+      <header>
+        <h3>${headerLabel}</h3>
+        <div class="person-detail-meta">
+          <span><strong>Tenant:</strong> ${personNode.tenant_id}</span>
+          <span><strong>Entity Type:</strong> ${entityTypesLabel}</span>
+          <span><strong>Records:</strong> ${personNode.record_count || entries.length}</span>
+          <span><strong>Behaviors:</strong> ${personNode.behavior_count || 0}</span>
+          <span><strong>Recipes:</strong> ${recipesSummary}</span>
+        </div>
+        ${sharedNote}
+      </header>
+      ${behaviorSummary}
+      <div class="person-records">${recordSections}</div>
+    </section>
+  `;
+}
+
+function buildAssetDetailPanel(assetNode, assetSummary) {
+  if (!assetNode) {
+    return "";
+  }
+
+  const label = assetNode.label || assetNode.id.split("::").slice(-1)[0] || assetNode.id;
+  const tenants = Array.isArray(assetSummary?.tenants) ? assetSummary.tenants : [];
+  const sources = Array.isArray(assetSummary?.sources) ? assetSummary.sources : [];
+  const recipes = new Set();
+  sources.forEach((source) => {
+    if (source.recipe) {
+      recipes.add(source.recipe);
+    }
+  });
+  const samples = sources
+    .slice(0, 6)
+    .map((source) => {
+      const dik = source.dik ? source.dik.toString() : "";
+      const short = dik.length > 16 ? `${dik.slice(0, 8)}…${dik.slice(-4)}` : dik;
+      return `<li><code>${short}</code> <span class="sample-meta">(${source.tenant_id || "?"})</span></li>`;
+    })
+    .join("");
+
+  const behaviorList = Array.isArray(assetNode.behaviors)
+    ? assetNode.behaviors
+        .slice(0, 6)
+        .map((behavior) => {
+          if (!behavior) {
+            return "";
+          }
+          const type = behavior.type || "event";
+          const detail = behavior.detail ? ` — ${behavior.detail}` : "";
+          let timestamp = "";
+          if (behavior.timestamp) {
+            const date = new Date(Number(behavior.timestamp) * 1000);
+            if (!Number.isNaN(date.valueOf())) {
+              timestamp = ` @ ${date.toISOString().slice(0, 16)}`;
+            }
+          }
+          return `<li>${type}${detail}${timestamp}</li>`;
+        })
+        .join("")
+    : "";
+
+  const recipeLabel = recipes.size ? Array.from(recipes).join(", ") : "—";
+  const tenantLabel = tenants.length ? tenants.join(", ") : "—";
+  const dikCount = assetSummary?.dik_count ?? assetNode.dik_count ?? 0;
+
+  return `
+    <section class="asset-detail">
+      <header>
+        <h3>${label}</h3>
+        <div class="asset-detail-meta">
+          <span><strong>Asset ID:</strong> <code>${assetNode.id}</code></span>
+          <span><strong>Tenants:</strong> ${tenantLabel}</span>
+          <span><strong>Recipes:</strong> ${recipeLabel}</span>
+          <span><strong>DIKs:</strong> ${dikCount}</span>
+          <span><strong>Behaviors:</strong> ${assetNode.behavior_count || 0}</span>
+        </div>
+      </header>
+      <section class="asset-detail-behaviors">
+        <h5>Recent Behaviors</h5>
+        ${behaviorList ? `<ul>${behaviorList}</ul>` : "<p>No behaviors recorded.</p>"}
+      </section>
+      <section class="asset-detail-sources">
+        <h5>Sample DIKs</h5>
+        ${samples ? `<ul class="asset-sample-list">${samples}</ul>` : "<p>No DIK sources captured yet.</p>"}
+      </section>
+    </section>
+  `;
 }
 
 function collectAvailableRecipes(networkData) {
   const recipes = new Set();
   (networkData.links || []).forEach((link) => {
-    const recipe = toRecipeKey(link.metadata?.recipe);
-    if (recipe) {
-      recipes.add(recipe);
+    const metadata = link.metadata || {};
+    const single = toRecipeKey(metadata.recipe);
+    if (single) {
+      recipes.add(single);
+    }
+    if (Array.isArray(metadata.recipes)) {
+      metadata.recipes
+        .map((name) => toRecipeKey(name))
+        .filter((value) => Boolean(value))
+        .forEach((value) => recipes.add(value));
     }
   });
   return recipes;
@@ -316,7 +572,16 @@ function collectAssetRecords(assetId) {
   }
   (summary.tenants || []).forEach((tenant) => {
     (tenant.records || []).forEach((record, index) => {
-      if (record.link_target === assetId) {
+      const targets = new Set();
+      if (record.link_target) {
+        targets.add(record.link_target);
+      }
+      Object.values(record.edge_targets || {}).forEach((target) => {
+        if (target) {
+          targets.add(target);
+        }
+      });
+      if (targets.has(assetId)) {
         results.push({ tenantId: tenant.tenant_id, record, index });
       }
     });
@@ -334,7 +599,13 @@ function collectTenantRecords(tenantId, linkTarget) {
   }
   return (tenant.records || [])
     .map((record, index) => ({ record, index, entityType: tenant.entity_type }))
-    .filter(({ record }) => record.link_target === linkTarget);
+    .filter(({ record }) => {
+      if (record.link_target === linkTarget) {
+        return true;
+      }
+      const targets = Object.values(record.edge_targets || {});
+      return targets.includes(linkTarget);
+    });
 }
 
 function populateAssetSelect(networkData) {
@@ -380,10 +651,14 @@ function renderAssetSummaryPanel(assetId, records) {
 
   const tenants = new Set();
   const recipes = new Set();
+  const entityTypes = new Set();
   let dikCount = 0;
   records.forEach(({ tenantId, record }) => {
     tenants.add(tenantId);
     (record.recipes || []).forEach((recipe) => recipes.add(recipe));
+    if (record.entity_type) {
+      entityTypes.add(record.entity_type);
+    }
     dikCount += Object.keys(record.dik_map || {}).length;
   });
 
@@ -392,6 +667,7 @@ function renderAssetSummaryPanel(assetId, records) {
     <h3>${nodeLabel(assetId)}</h3>
     <div class="asset-summary-grid">
       <div><strong>Tenants:</strong> ${tenants.size ? Array.from(tenants).join(", ") : "—"}</div>
+      <div><strong>Entity Types:</strong> ${entityTypes.size ? Array.from(entityTypes).join(", ") : "—"}</div>
       <div><strong>Recipes:</strong> ${recipes.size ? Array.from(recipes).join(", ") : "—"}</div>
       <div><strong>Records:</strong> ${records.length}</div>
       <div><strong>DIKs:</strong> ${dikCount}</div>
@@ -403,14 +679,18 @@ function renderTenantRecordCard(tenantId, record) {
   const rawPayload = jsonBlock(record.raw_payload || {});
   const normalizedPayload = jsonBlock(record.normalized_payload || {});
   const dikMap = jsonBlock(record.dik_map || {});
-  const anchorMap = jsonBlock(record.edge_targets || {});
   const behaviors = renderBehaviors(record.behaviors || []);
   const recipeLabel = record.recipes && record.recipes.length ? record.recipes.join(", ") : "—";
+  const entityType = record.entity_type || "—";
+  const linkTarget = record.link_target ? `<code>${record.link_target}</code>` : "—";
+  const dikCount = Object.keys(record.dik_map || {}).length;
+  const behaviorCount = Array.isArray(record.behaviors) ? record.behaviors.length : 0;
 
   return `
     <article class="asset-card">
       <header>
         <h4>${tenantId}</h4>
+        <span>Entity: ${entityType}</span>
         <span>Recipes: ${recipeLabel}</span>
       </header>
       <div class="asset-card-columns">
@@ -427,8 +707,13 @@ function renderTenantRecordCard(tenantId, record) {
           ${dikMap}
         </div>
         <div class="asset-card-column">
-          <h5>Tenant Anchors</h5>
-          ${anchorMap}
+          <h5>Record Metadata</h5>
+          <ul class="record-meta">
+            <li><strong>Entity Type:</strong> ${entityType}</li>
+            <li><strong>Link Target:</strong> ${linkTarget}</li>
+            <li><strong>DIKs:</strong> ${dikCount}</li>
+            <li><strong>Behaviors:</strong> ${behaviorCount}</li>
+          </ul>
         </div>
       </div>
       <div class="asset-card-behaviors">
@@ -600,6 +885,16 @@ function buildAssetSubgraph(assetId, records) {
       if (copy.recipes && !Array.isArray(copy.recipes)) {
         copy.recipes = Array.from(copy.recipes);
       }
+      if (copy.entity_type && !copy.entity_types) {
+        copy.entity_types = [copy.entity_type];
+      } else if (Array.isArray(copy.entity_types)) {
+        copy.entity_types = copy.entity_types.filter(Boolean);
+        if (copy.entity_types.length && !copy.entity_type) {
+          copy.entity_type = copy.entity_types[0];
+        }
+      } else {
+        copy.entity_types = [];
+      }
       nodeMap.set(id, copy);
     } else {
       const existing = nodeMap.get(id);
@@ -608,6 +903,19 @@ function buildAssetSubgraph(assetId, records) {
       }
       if (data.label && !existing.label) {
         existing.label = data.label;
+      }
+      if (data.entity_type && !existing.entity_type) {
+        existing.entity_type = data.entity_type;
+      }
+      const mergedTypes = new Set(existing.entity_types || []);
+      if (Array.isArray(data.entity_types)) {
+        data.entity_types.filter(Boolean).forEach((value) => mergedTypes.add(value));
+      } else if (data.entity_type) {
+        mergedTypes.add(data.entity_type);
+      }
+      existing.entity_types = Array.from(mergedTypes);
+      if (!existing.entity_type && existing.entity_types.length) {
+        existing.entity_type = existing.entity_types[0];
       }
       if (data.recipes) {
         const current = new Set(existing.recipes || []);
@@ -633,15 +941,28 @@ function buildAssetSubgraph(assetId, records) {
     edges.push({ source, target, type, metadata });
   };
 
-  addNode(assetId, { type: "asset", label: assetId.split('::').slice(-1)[0] });
+  const assetEntityTypes = new Set();
+
+  addNode(assetId, { type: "asset", label: assetId.split("::").slice(-1)[0] });
 
   const tenantNodes = new Set();
 
   records.forEach(({ tenantId, record }) => {
+    const recordEntityType = record.entity_type || null;
+    if (recordEntityType) {
+      assetEntityTypes.add(recordEntityType);
+    }
     const tenantNodeId = `tenant::${tenantId}`;
     if (!tenantNodes.has(tenantNodeId)) {
       tenantNodes.add(tenantNodeId);
-      addNode(tenantNodeId, { type: "tenant", label: tenantId });
+      addNode(tenantNodeId, {
+        type: "tenant",
+        label: tenantId,
+        entity_type: recordEntityType,
+        entity_types: recordEntityType ? [recordEntityType] : [],
+      });
+    } else if (recordEntityType) {
+      addNode(tenantNodeId, { entity_type: recordEntityType, entity_types: [recordEntityType] });
     }
 
     const recordId = record.record_id || `${tenantId}::${assetId}`;
@@ -656,6 +977,8 @@ function buildAssetSubgraph(assetId, records) {
         label: `${recipe.toUpperCase()} DIK`,
         recipes: [recipe],
         tenant_id: tenantId,
+        entity_type: recordEntityType,
+        entity_types: recordEntityType ? [recordEntityType] : [],
       });
       if (node && node.type === "dik") {
         node.recipes = node.recipes || [];
@@ -665,21 +988,50 @@ function buildAssetSubgraph(assetId, records) {
         node.label = `${node.recipes.map((r) => r.toUpperCase()).join(" / ")} DIK`;
       }
       dikIds.push(dikValue);
-      addEdge(assetId, dikValue, "ASSET::dik", { recipe, tenant_id: tenantId });
-      addEdge(dikValue, tenantNodeId, "TENANT::membership", { tenant_id: tenantId });
+      addEdge(assetId, dikValue, "ASSET::dik", { recipe, tenant_id: tenantId, entity_type: recordEntityType });
+      addEdge(dikValue, tenantNodeId, "TENANT::membership", {
+        tenant_id: tenantId,
+        entity_type: recordEntityType,
+      });
     });
 
     for (let i = 0; i < dikIds.length; i += 1) {
       for (let j = i + 1; j < dikIds.length; j += 1) {
-        addEdge(dikIds[i], dikIds[j], "RECORD::cluster", { record_id: recordId, tenant_id: tenantId });
+        addEdge(dikIds[i], dikIds[j], "RECORD::cluster", {
+          record_id: recordId,
+          tenant_id: tenantId,
+          entity_type: recordEntityType,
+        });
       }
     }
   });
 
-  const nodes = Array.from(nodeMap.values()).map((node) => ({
-    ...node,
-    recipes: node.recipes || [],
-  }));
+  if (assetEntityTypes.size) {
+    const assetNode = nodeMap.get(assetId);
+    if (assetNode) {
+      const merged = new Set(assetNode.entity_types || []);
+      assetEntityTypes.forEach((value) => merged.add(value));
+      const mergedList = Array.from(merged);
+      assetNode.entity_types = mergedList;
+      if (!assetNode.entity_type && mergedList.length) {
+        assetNode.entity_type = mergedList[0];
+      }
+    }
+  }
+
+  const nodes = Array.from(nodeMap.values()).map((node) => {
+    const copy = {
+      ...node,
+      recipes: node.recipes || [],
+    };
+    if (node.assets instanceof Set) {
+      copy.assets = Array.from(node.assets);
+    }
+    if (node.record_ids instanceof Set) {
+      copy.record_ids = Array.from(node.record_ids);
+    }
+    return copy;
+  });
 
   return { nodes, links: edges };
 }
@@ -827,9 +1179,80 @@ function renderAssetGraph(canvasEl, data) {
       return d.id.slice(0, 12);
     });
 
-  nodeGroup
-    .append("title")
-    .text((d) => `${d.type}: ${d.id}`);
+  nodeGroup.append("title").text((d) => {
+    const baseType =
+      d.type === "asset"
+        ? "Asset"
+        : d.type === "link"
+          ? "Derived Link"
+          : d.type === "record"
+            ? "Record"
+            : d.type === "behavior"
+              ? "Behavior"
+              : d.type === "person"
+                ? "Entity"
+                : "DIK";
+    const identifier = d.type === "record" && d.record_id ? d.record_id : d.id;
+    const lines = [`${baseType}: ${identifier}`];
+    if (d.asset_label) {
+      lines.push(`Asset Label: ${d.asset_label}`);
+    }
+    if (d.tenant_id) {
+      lines.push(`Tenant: ${d.tenant_id}`);
+    }
+    if (Array.isArray(d.entity_types) && d.entity_types.length) {
+      lines.push(`Entity Types: ${d.entity_types.join(", ")}`);
+    } else if (d.entity_type) {
+      lines.push(`Entity Type: ${d.entity_type}`);
+    }
+    if (Array.isArray(d.recipes) && d.recipes.length) {
+      lines.push(`Recipes: ${d.recipes.join(", ")}`);
+    }
+    if (d.type === "person") {
+      if (typeof d.record_count === "number") {
+        lines.push(`Records: ${d.record_count}`);
+      }
+      if (typeof d.behavior_count === "number") {
+        lines.push(`Behaviors: ${d.behavior_count}`);
+      }
+      if (Array.isArray(d.asset_ids) && d.asset_ids.length) {
+        lines.push(`Assets: ${d.asset_ids.join(", ")}`);
+      }
+      if (Array.isArray(d.behaviors) && d.behaviors.length) {
+        lines.push("Behavior samples:");
+        d.behaviors.slice(0, 3).forEach((behavior) => {
+          if (!behavior) {
+            return;
+          }
+          const type = behavior.type || "event";
+          const detail = behavior.detail ? ` — ${behavior.detail}` : "";
+          let timestamp = "";
+          if (behavior.timestamp) {
+            const date = new Date(Number(behavior.timestamp) * 1000);
+            if (!Number.isNaN(date.valueOf())) {
+              timestamp = ` @ ${date.toISOString().slice(0, 16)}`;
+            }
+          }
+          lines.push(` • ${type}${detail}${timestamp}`);
+        });
+      }
+    }
+    if (d.type === "record") {
+      if (typeof d.dik_count === "number") {
+        lines.push(`DIKs: ${d.dik_count}`);
+      }
+      if (Array.isArray(d.dik_ids) && d.dik_ids.length && d.dik_ids.length <= 6) {
+        lines.push(`DIK IDs: ${d.dik_ids.join(", ")}`);
+      }
+    }
+    if (d.type === "behavior" && d.behavior) {
+      lines.push(`Detail: ${d.behavior.detail || "—"}`);
+      if (d.behavior.timestamp) {
+        lines.push(`Timestamp: ${new Date(d.behavior.timestamp * 1000).toISOString()}`);
+      }
+    }
+    return lines.join("\n");
+  });
 
   const simulation = d3Instance
     .forceSimulation(nodes)
@@ -893,6 +1316,16 @@ function buildTenantPersonGraph(tenantId, entityType, linkTarget, entries) {
       if (copy.recipes && !Array.isArray(copy.recipes)) {
         copy.recipes = Array.from(copy.recipes);
       }
+      if (copy.entity_type && !copy.entity_types) {
+        copy.entity_types = [copy.entity_type];
+      } else if (Array.isArray(copy.entity_types)) {
+        copy.entity_types = copy.entity_types.filter(Boolean);
+        if (copy.entity_types.length && !copy.entity_type) {
+          copy.entity_type = copy.entity_types[0];
+        }
+      } else {
+        copy.entity_types = [];
+      }
       nodeMap.set(id, copy);
     } else {
       const existing = nodeMap.get(id);
@@ -901,6 +1334,19 @@ function buildTenantPersonGraph(tenantId, entityType, linkTarget, entries) {
       }
       if (data.label && !existing.label) {
         existing.label = data.label;
+      }
+      if (data.entity_type && !existing.entity_type) {
+        existing.entity_type = data.entity_type;
+      }
+      const mergedTypes = new Set(existing.entity_types || []);
+      if (Array.isArray(data.entity_types)) {
+        data.entity_types.filter(Boolean).forEach((value) => mergedTypes.add(value));
+      } else if (data.entity_type) {
+        mergedTypes.add(data.entity_type);
+      }
+      existing.entity_types = Array.from(mergedTypes);
+      if (!existing.entity_type && existing.entity_types.length) {
+        existing.entity_type = existing.entity_types[0];
       }
       if (data.recipes) {
         const current = new Set(existing.recipes || []);
@@ -928,11 +1374,46 @@ function buildTenantPersonGraph(tenantId, entityType, linkTarget, entries) {
 
   const labelBase = entityType ? `${entityType}:${linkTarget}` : linkTarget;
   const entityId = `entity::${tenantId}::${linkTarget}`;
-  addNode(entityId, { type: entityType || "entity", label: labelBase });
+  addNode(entityId, {
+    type: entityType || "entity",
+    label: labelBase,
+    entity_type: entityType || null,
+    entity_types: entityType ? [entityType] : [],
+  });
 
-  entries.forEach(({ record }) => {
-    const recordId = record.record_id || `${tenantId}::${linkTarget}`;
-    const dikIds = [];
+  entries.forEach(({ record, index }) => {
+    const recordIndex = typeof index === "number" ? index : 0;
+    const recordEntityType = record.entity_type || entityType || null;
+    const fallbackId = `${tenantId}::${linkTarget}::${recordIndex}`;
+    const recordId = record.record_id || fallbackId;
+    const recordNodeId = `record::${recordId}`;
+    const recordLabel =
+      record.asset_label ||
+      (record.entity_type ? `${record.entity_type} • ${recordIndex + 1}` : `Record ${recordIndex + 1}`);
+    const recordRecipes = new Set(record.recipes || []);
+    const recordNode = addNode(recordNodeId, {
+      type: "record",
+      label: recordLabel,
+      tenant_id: tenantId,
+      record_id: recordId,
+      asset_label: record.asset_label,
+      entity_type: recordEntityType,
+      entity_types: recordEntityType ? [recordEntityType] : [],
+      recipes: Array.from(recordRecipes),
+    });
+    if (recordNode) {
+      const mergedRecipes = new Set([...(recordNode.recipes || []), ...recordRecipes]);
+      recordNode.recipes = Array.from(mergedRecipes);
+      recordNode.record_index = recordIndex;
+    }
+
+    addEdge(entityId, recordNodeId, "PERSON::record", {
+      tenant_id: tenantId,
+      record_id: recordId,
+      entity_type: recordEntityType,
+    });
+
+    const recordDikIds = new Set();
 
     Object.entries(record.dik_map || {}).forEach(([recipe, dikValue]) => {
       if (!dikValue) {
@@ -943,6 +1424,8 @@ function buildTenantPersonGraph(tenantId, entityType, linkTarget, entries) {
         label: `${recipe.toUpperCase()} DIK`,
         recipes: [recipe],
         tenant_id: tenantId,
+        entity_type: recordEntityType,
+        entity_types: recordEntityType ? [recordEntityType] : [],
       });
       if (node && node.type === "dik") {
         node.recipes = node.recipes || [];
@@ -950,15 +1433,22 @@ function buildTenantPersonGraph(tenantId, entityType, linkTarget, entries) {
           node.recipes.push(recipe);
         }
         node.label = `${node.recipes.map((r) => r.toUpperCase()).join(" / ")} DIK`;
+        const existingRecordIds = new Set(node.record_ids || []);
+        existingRecordIds.add(recordId);
+        node.record_ids = Array.from(existingRecordIds);
       }
-      dikIds.push(dikValue);
-      addEdge(entityId, dikValue, "ENTITY::dik", { recipe, record_id: recordId, tenant_id: tenantId });
+      recordDikIds.add(dikValue);
+      addEdge(recordNodeId, dikValue, "RECORD::dik", {
+        recipe,
+        record_id: recordId,
+        tenant_id: tenantId,
+        entity_type: recordEntityType,
+      });
     });
 
-    for (let i = 0; i < dikIds.length; i += 1) {
-      for (let j = i + 1; j < dikIds.length; j += 1) {
-        addEdge(dikIds[i], dikIds[j], "RECORD::cluster", { record_id: recordId, tenant_id: tenantId });
-      }
+    if (recordNode) {
+      recordNode.dik_count = recordDikIds.size;
+      recordNode.dik_ids = Array.from(recordDikIds);
     }
 
     (record.behaviors || []).forEach((behavior, behaviorIndex) => {
@@ -968,15 +1458,31 @@ function buildTenantPersonGraph(tenantId, entityType, linkTarget, entries) {
         type: "behavior",
         label,
         behavior,
+        entity_type: recordEntityType,
+        entity_types: recordEntityType ? [recordEntityType] : [],
       });
-      addEdge(entityId, behaviorId, "ENTITY::behavior", { record_id: recordId, tenant_id: tenantId, ...behavior });
+      addEdge(recordNodeId, behaviorId, "RECORD::behavior", {
+        record_id: recordId,
+        tenant_id: tenantId,
+        entity_type: recordEntityType,
+        ...behavior,
+      });
     });
   });
 
-  const nodes = Array.from(nodeMap.values()).map((node) => ({
-    ...node,
-    recipes: node.recipes || [],
-  }));
+  const nodes = Array.from(nodeMap.values()).map((node) => {
+    const copy = {
+      ...node,
+      recipes: node.recipes || [],
+    };
+    if (node.record_ids instanceof Set) {
+      copy.record_ids = Array.from(node.record_ids);
+    }
+    if (node.dik_ids instanceof Set) {
+      copy.dik_ids = Array.from(node.dik_ids);
+    }
+    return copy;
+  });
 
   return { nodes, links: edges };
 }
@@ -996,10 +1502,19 @@ function renderTenantPersonGraph(tenantId, linkTarget) {
     return;
   }
 
-  const entityType = entries[0].entityType || 'entity';
-  const graphData = buildTenantPersonGraph(tenantId, entityType, linkTarget, entries);
+  const defaultEntityType = entries[0].entityType || "entity";
+  const summaryEntityTypes = new Set(
+    entries
+      .map((entry) => entry.record?.entity_type || entry.entityType || null)
+      .filter((value) => Boolean(value))
+  );
+  const graphEntityType = summaryEntityTypes.size ? Array.from(summaryEntityTypes)[0] : defaultEntityType;
+  const graphData = buildTenantPersonGraph(tenantId, graphEntityType, linkTarget, entries);
+  const summaryEntityLabel = summaryEntityTypes.size
+    ? Array.from(summaryEntityTypes).join(", ")
+    : graphEntityType;
   container.innerHTML = `
-    <div class="tenant-graph-summary"><strong>${entityType}:${linkTarget}</strong> • ${entries.length} record(s) • ${graphData.nodes.length} nodes • ${graphData.links.length} edges</div>
+    <div class="tenant-graph-summary"><strong>${summaryEntityLabel}:${linkTarget}</strong> • ${entries.length} record(s) • ${graphData.nodes.length} nodes • ${graphData.links.length} edges</div>
     <div class="tenant-graph-canvas"></div>
   `;
 
@@ -1052,9 +1567,16 @@ function filterNetworkData(networkData) {
   const filteredLinks = [];
 
   for (const link of allLinks) {
-    const recipe = toRecipeKey(link.metadata?.recipe);
-    if (recipeFilterActive && recipe && !activeRecipes.has(recipe)) {
-      continue;
+    const metadata = link.metadata || {};
+    const edgeRecipes = recipesFromMetadata(metadata);
+    if (recipeFilterActive) {
+      if (!edgeRecipes.length) {
+        continue;
+      }
+      const matchesRecipe = edgeRecipes.some((recipe) => activeRecipes.has(recipe));
+      if (!matchesRecipe) {
+        continue;
+      }
     }
 
     const sourceId = typeof link.source === "object" ? link.source.id : link.source;
@@ -1072,7 +1594,7 @@ function filterNetworkData(networkData) {
     if (tenantFilterActive && activeTenants.size) {
       const sourceAllowed = !sourceNode.tenant_id || activeTenants.has(sourceNode.tenant_id);
       const targetAllowed = !targetNode.tenant_id || activeTenants.has(targetNode.tenant_id);
-      if (!sourceAllowed || !targetAllowed) {
+      if (!sourceAllowed && !targetAllowed) {
         continue;
       }
     }
@@ -1091,15 +1613,6 @@ function filterNetworkData(networkData) {
   nodeIds.forEach((nodeId) => {
     const node = nodeIndex.get(nodeId);
     if (!node) {
-      return;
-    }
-    if (
-      tenantFilterActive &&
-      activeTenants.size &&
-      node.type === "dik" &&
-      node.tenant_id &&
-      !activeTenants.has(node.tenant_id)
-    ) {
       return;
     }
     if (!showAssetNodes && node.type === "asset") {
@@ -1121,28 +1634,99 @@ function filterNetworkData(networkData) {
   };
 }
 
-function highlightAssetItem(assetId) {
-  highlightedAssetId = assetId;
-  const items = graphAssets.querySelectorAll("[data-asset-id]");
-  items.forEach((item) => {
-    item.classList.toggle("highlighted", item.dataset.assetId === assetId && assetId);
-  });
+function setHighlight(nodeId, nodeDatum = null) {
+  if (!nodeId || nodeId === highlightedNodeId) {
+    highlightedNodeId = null;
+    selectedPersonNodeData = null;
+    selectedAssetNodeData = null;
+  } else {
+    highlightedNodeId = nodeId;
+    if (nodeDatum && nodeDatum.type === "person") {
+      selectedPersonNodeData = {
+        id: nodeDatum.id,
+        label: nodeDatum.label,
+        tenant_id: nodeDatum.tenant_id,
+        asset_ids: Array.isArray(nodeDatum.asset_ids) ? [...nodeDatum.asset_ids] : [],
+        recipes: Array.isArray(nodeDatum.recipes) ? [...nodeDatum.recipes] : [],
+        entity_types: Array.isArray(nodeDatum.entity_types) ? [...nodeDatum.entity_types] : [],
+        entity_type: nodeDatum.entity_type,
+        record_count: nodeDatum.record_count,
+        behavior_count: nodeDatum.behavior_count,
+        behaviors: Array.isArray(nodeDatum.behaviors) ? [...nodeDatum.behaviors] : [],
+        behavior_types: Array.isArray(nodeDatum.behavior_types) ? [...nodeDatum.behavior_types] : [],
+      };
+      selectedAssetNodeData = null;
+    } else if (nodeDatum && nodeDatum.type === "asset") {
+      selectedAssetNodeData = {
+        id: nodeDatum.id,
+        label: nodeDatum.label,
+        dik_count: nodeDatum.dik_count,
+        behaviors: Array.isArray(nodeDatum.behaviors) ? [...nodeDatum.behaviors] : [],
+        behavior_count: nodeDatum.behavior_count,
+        tenants: Array.isArray(nodeDatum.tenants) ? [...nodeDatum.tenants] : [],
+      };
+      selectedPersonNodeData = null;
+    } else {
+      selectedPersonNodeData = null;
+      selectedAssetNodeData = null;
+    }
+  }
+
+  updateGraphHighlight();
+
+  updateSelectionPanel(latestGraphSummary?.assets || []);
 }
 
-function setHighlight(nodeId) {
-  highlightedNodeId = nodeId;
-  if (summary) {
-    renderGraph(summary.graph || { assets: [] }, network);
+function updateGraphHighlight() {
+  if (!currentNodeSelection || !currentLinkSelection) {
+    return;
   }
+
+  const highlightActive = Boolean(highlightedNodeId);
+  const connectedNodeIds = new Set();
+
+  if (highlightActive) {
+    connectedNodeIds.add(highlightedNodeId);
+    (currentGraphData.links || []).forEach((edge) => {
+      const sourceId = typeof edge.source === "object" ? edge.source.id : edge.source;
+      const targetId = typeof edge.target === "object" ? edge.target.id : edge.target;
+      if (sourceId === highlightedNodeId || targetId === highlightedNodeId) {
+        if (sourceId) {
+          connectedNodeIds.add(sourceId);
+        }
+        if (targetId) {
+          connectedNodeIds.add(targetId);
+        }
+      }
+    });
+  }
+
+  currentNodeSelection
+    .classed("highlighted", (d) => highlightActive && d.id === highlightedNodeId)
+    .classed("dimmed", (d) => highlightActive && !connectedNodeIds.has(d.id));
+
+  currentLinkSelection
+    .classed("highlighted", (d) => {
+      const sourceId = typeof d.source === "object" ? d.source.id : d.source;
+      const targetId = typeof d.target === "object" ? d.target.id : d.target;
+      return highlightActive && (sourceId === highlightedNodeId || targetId === highlightedNodeId);
+    })
+    .classed("dimmed", (d) => {
+      if (!highlightActive) {
+        return false;
+      }
+      const sourceId = typeof d.source === "object" ? d.source.id : d.source;
+      const targetId = typeof d.target === "object" ? d.target.id : d.target;
+      return sourceId !== highlightedNodeId && targetId !== highlightedNodeId;
+    });
 }
 
 function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: false, assetIds: new Set() }) {
   if (!d3Instance) {
-    graphCanvas.innerHTML = `
-      <div class="placeholder">
-        <p>D3 failed to load. Check your network or refresh.</p>
-      </div>
-    `;
+    if (graphPlaceholder) {
+      graphPlaceholder.classList.remove("hidden");
+      graphPlaceholder.innerHTML = "<p>D3 failed to load. Check your network or refresh.</p>";
+    }
     return;
   }
 
@@ -1152,22 +1736,34 @@ function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: fals
     const message = filteredOut
       ? "<p>No edges match the selected filters. Enable a recipe to visualize connections.</p>"
       : "<p>Graph edges will appear once ingestions have been processed.</p>";
-    graphCanvas.innerHTML = `
-      <div class="placeholder">
-        ${message}
-      </div>
-    `;
-    highlightAssetItem(null);
+    if (graphPlaceholder) {
+      graphPlaceholder.classList.remove("hidden");
+      graphPlaceholder.innerHTML = message;
+    }
+    d3Instance.select(graphCanvas).selectAll("svg").remove();
+    if (graphSelection) {
+      graphSelection.classList.add("hidden");
+      graphSelection.innerHTML = "";
+    }
+    currentNodeSelection = null;
+    currentLinkSelection = null;
+    currentGraphData = { nodes: [], links: [] };
     return;
   }
 
-  graphCanvas.innerHTML = "";
+  if (graphPlaceholder) {
+    graphPlaceholder.classList.add("hidden");
+  }
+
+  d3Instance.select(graphCanvas).selectAll("svg").remove();
 
   const width = graphCanvas.clientWidth || 900;
   const height = graphCanvas.clientHeight || 600;
 
   const nodesCopy = nodes.map((node) => ({ ...node }));
   const linksCopy = links.map((link) => ({ ...link }));
+
+  currentGraphData = { nodes: nodesCopy, links: linksCopy };
 
   const svg = d3Instance
     .select(graphCanvas)
@@ -1205,19 +1801,52 @@ function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: fals
     .attr("class", "graph-link")
     .attr("data-type", (d) => d.type || "")
     .attr("stroke", (d) => {
-      const recipe = d.metadata?.recipe;
-      if (recipe) {
-        return colorForRecipe(recipe);
+      const recipeName = primaryRecipe(d.metadata);
+      if (recipeName) {
+        return colorForRecipe(recipeName);
       }
-      return d.type && d.type.startsWith("TENANT::") ? "#1f2933" : colorForRecipe(null);
+      return colorForRecipe(null);
     })
     .attr("stroke-width", 1.8)
     .attr("stroke-opacity", 0.75)
-    .attr("stroke-dasharray", (d) => (toRecipeKey(d.type).startsWith("derived") ? "4 2" : null));
+    .attr("stroke-dasharray", (d) => (typeof d.type === "string" && d.type.startsWith("DERIVED::") ? "4 2" : null));
+
+  currentLinkSelection = link;
+  currentLinkSelection.classed("highlighted", false).classed("dimmed", false);
 
   link.append("title").text((d) => {
-    const recipe = d.metadata?.recipe ? ` (${d.metadata.recipe})` : "";
-    return `${d.source} → ${d.target}${recipe}`;
+    const metadata = d.metadata || {};
+    const recipes = recipesFromMetadata(metadata);
+    const lines = [`${d.source} → ${d.target}${recipes.length ? ` (${recipes.join(", ")})` : ""}`];
+    if (metadata.tenant_id) {
+      lines.push(`Tenant: ${metadata.tenant_id}`);
+    }
+    if (typeof metadata.record_count === "number") {
+      lines.push(`Records: ${metadata.record_count}`);
+    }
+    if (typeof metadata.behavior_count === "number") {
+      lines.push(`Behaviors: ${metadata.behavior_count}`);
+    }
+    const samples = Array.isArray(metadata.behavior_samples) ? metadata.behavior_samples : [];
+    if (samples.length) {
+      lines.push("Behavior samples:");
+      samples.slice(0, 3).forEach((behavior) => {
+        if (!behavior) {
+          return;
+        }
+        const type = behavior.type || "event";
+        const detail = behavior.detail ? ` — ${behavior.detail}` : "";
+        let timestamp = "";
+        if (behavior.timestamp) {
+          const date = new Date(Number(behavior.timestamp) * 1000);
+          if (!Number.isNaN(date.valueOf())) {
+            timestamp = ` @ ${date.toISOString().slice(0, 16)}`;
+          }
+        }
+        lines.push(` • ${type}${detail}${timestamp}`);
+      });
+    }
+    return lines.join("\n");
   });
 
   const nodeGroup = container
@@ -1228,24 +1857,36 @@ function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: fals
     .attr("class", (d) => `graph-node ${d.type || "unknown"}`)
     .on("click", (event, datum) => {
       event.stopPropagation();
-      setHighlight(datum.id === highlightedNodeId ? null : datum.id);
+      setHighlight(datum.id === highlightedNodeId ? null : datum.id, datum);
     });
+
+  currentNodeSelection = nodeGroup;
+  currentNodeSelection.classed("highlighted", false).classed("dimmed", false);
 
   nodeGroup
     .append("circle")
-    .attr("r", (d) => (d.type === "asset" ? 20 : 13))
+    .attr("r", (d) => {
+      if (d.type === "asset") {
+        return 20;
+      }
+      if (d.type === "person") {
+        return 16;
+      }
+      if (d.type === "link") {
+        return 13;
+      }
+      const recipe = Array.isArray(d.recipes) && d.recipes.length ? d.recipes[0] : null;
+      return recipe ? 13 : 11;
+    })
     .attr("fill", (d) => {
       if (d.type === "asset") {
         return "#0d9488";
       }
+      if (d.type === "person") {
+        return "#1d4ed8";
+      }
       if (d.type === "link") {
         return "#f97316";
-      }
-      if (d.type === "tenant") {
-        return "#1f6feb";
-      }
-      if (d.type === "tenant_asset") {
-        return "#facc15";
       }
       const recipe = Array.isArray(d.recipes) && d.recipes.length ? d.recipes[0] : null;
       return colorForRecipe(recipe);
@@ -1259,18 +1900,65 @@ function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: fals
       if (d.type === "asset") {
         return d.label ? d.label.toString().slice(0, 18) : d.id.slice(0, 18);
       }
+      if (d.type === "person") {
+        const labelParts = [];
+        if (d.tenant_id) {
+          labelParts.push(d.tenant_id.toString());
+        }
+        if (d.label) {
+          labelParts.push(d.label.toString());
+        }
+        const combined = labelParts.length ? labelParts.join(" • ") : d.id;
+        return combined.slice(0, 22);
+      }
       return d.label ? d.label.toString().toUpperCase() : d.id.slice(0, 6);
     });
 
-  nodeGroup
-    .append("title")
-    .text(
-      (d) =>
-        `${d.type === "asset" ? "Asset" : d.type === "link" ? "Derived Link" : "DIK"}: ${d.id}\n` +
-        (d.asset_label ? `Asset Label: ${d.asset_label}\n` : "") +
-        (d.tenant_id ? `Tenant: ${d.tenant_id}\n` : "") +
-        (Array.isArray(d.recipes) && d.recipes.length ? `Recipes: ${d.recipes.join(", ")}` : "")
-    );
+  nodeGroup.append("title").text((d) => {
+    const baseType =
+      d.type === "asset"
+        ? "Asset"
+        : d.type === "link"
+          ? "Derived Link"
+          : d.type === "record"
+            ? "Record"
+            : d.type === "behavior"
+              ? "Behavior"
+              : d.type === "person"
+                ? "Entity"
+                : "DIK";
+    const identifier = d.type === "record" && d.record_id ? d.record_id : d.id;
+    const lines = [`${baseType}: ${identifier}`];
+    if (d.asset_label) {
+      lines.push(`Asset Label: ${d.asset_label}`);
+    }
+    if (d.tenant_id) {
+      lines.push(`Tenant: ${d.tenant_id}`);
+    }
+    if (Array.isArray(d.entity_types) && d.entity_types.length) {
+      lines.push(`Entity Types: ${d.entity_types.join(", ")}`);
+    } else if (d.entity_type) {
+      lines.push(`Entity Type: ${d.entity_type}`);
+    }
+    if (Array.isArray(d.recipes) && d.recipes.length) {
+      lines.push(`Recipes: ${d.recipes.join(", ")}`);
+    }
+    if (d.type === "record") {
+      if (typeof d.dik_count === "number") {
+        lines.push(`DIKs: ${d.dik_count}`);
+      }
+      if (Array.isArray(d.dik_ids) && d.dik_ids.length && d.dik_ids.length <= 6) {
+        lines.push(`DIK IDs: ${d.dik_ids.join(", ")}`);
+      }
+    }
+    if (d.type === "behavior" && d.behavior) {
+      lines.push(`Detail: ${d.behavior.detail || "—"}`);
+      if (d.behavior.timestamp) {
+        lines.push(`Timestamp: ${new Date(d.behavior.timestamp * 1000).toISOString()}`);
+      }
+    }
+    return lines.join("\n");
+  });
 
   const simulation = d3Instance
     .forceSimulation(nodesCopy)
@@ -1279,12 +1967,12 @@ function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: fals
       d3Instance
         .forceLink(linksCopy)
         .id((d) => d.id)
-        .distance((d) => (toRecipeKey(d.metadata?.recipe) === "email-phone" ? 140 : 110))
+        .distance((d) => (primaryRecipe(d.metadata) === "email-phone" ? 140 : 110))
         .strength(0.6)
     )
     .force("charge", d3Instance.forceManyBody().strength(-220))
     .force("center", d3Instance.forceCenter(width / 2, height / 2))
-    .force("collision", d3Instance.forceCollide().radius((d) => (d.type === "asset" ? 32 : 20)));
+    .force("collision", d3Instance.forceCollide().radius((d) => (d.type === "asset" ? 32 : d.type === "person" ? 26 : 20)));
 
   const dragBehaviour = d3Instance
     .drag()
@@ -1305,6 +1993,8 @@ function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: fals
 
   nodeGroup.call(dragBehaviour);
 
+  updateGraphHighlight();
+
   simulation.on("tick", () => {
     link
       .attr("x1", (d) => d.source.x)
@@ -1315,67 +2005,53 @@ function renderGraphNetwork(filtered = { nodes: [], links: [], filteredOut: fals
     nodeGroup.attr("transform", (d) => `translate(${d.x},${d.y})`);
   });
 
-  const highlightActive = Boolean(highlightedNodeId);
-  const connectedNodeIds = new Set();
-
-  if (highlightActive) {
-    linksCopy.forEach((edge) => {
-      const sourceId = typeof edge.source === "object" ? edge.source.id : edge.source;
-      const targetId = typeof edge.target === "object" ? edge.target.id : edge.target;
-      if (sourceId === highlightedNodeId || targetId === highlightedNodeId) {
-        connectedNodeIds.add(sourceId);
-        connectedNodeIds.add(targetId);
-      }
-    });
-  }
-
-  link
-    .classed("highlighted", (edge) => {
-      if (!highlightActive) {
-        return false;
-      }
-      const sourceId = typeof edge.source === "object" ? edge.source.id : edge.source;
-      const targetId = typeof edge.target === "object" ? edge.target.id : edge.target;
-      return sourceId === highlightedNodeId || targetId === highlightedNodeId;
-    })
-    .classed("dimmed", (edge) => {
-      if (!highlightActive) {
-        return false;
-      }
-      const sourceId = typeof edge.source === "object" ? edge.source.id : edge.source;
-      const targetId = typeof edge.target === "object" ? edge.target.id : edge.target;
-      return sourceId !== highlightedNodeId && targetId !== highlightedNodeId;
-    });
-
-  nodeGroup
-    .classed("highlighted", (node) => highlightActive && node.id === highlightedNodeId)
-    .classed("dimmed", (node) => highlightActive && !connectedNodeIds.has(node.id) && node.id !== highlightedNodeId);
-
-  let assetToHighlight = null;
-  if (highlightActive) {
-    const highlightedNode = nodesCopy.find((node) => node.id === highlightedNodeId);
-    if (highlightedNode?.type === "asset") {
-      assetToHighlight = highlightedNode.id;
-    } else {
-      const edge = linksCopy.find((link) => {
-        const sourceId = typeof link.source === "object" ? link.source.id : link.source;
-        const targetId = typeof link.target === "object" ? link.target.id : link.target;
-        return sourceId === highlightedNodeId || targetId === highlightedNodeId;
-      });
-      if (edge) {
-        const sourceId = typeof edge.source === "object" ? edge.source.id : edge.source;
-        const targetId = typeof edge.target === "object" ? edge.target.id : edge.target;
-        assetToHighlight = sourceId === highlightedNodeId ? targetId : sourceId;
-      }
-    }
-  }
-
-  highlightAssetItem(assetToHighlight);
+  updateGraphHighlight();
 }
 
 function renderGraph(graphSummary = { edge_count: 0, assets: [] }, networkData) {
+  latestGraphSummary = graphSummary;
+  latestNetworkData = networkData;
+
   const filtered = filterNetworkData(networkData);
-  renderGraphAssets(graphSummary.assets || [], filtered.assetIds);
+  latestFilteredGraph = filtered;
+
+  const selectedPerson = highlightedNodeId
+    ? filtered.nodes.find((node) => node.id === highlightedNodeId && node.type === "person")
+    : null;
+  const selectedAsset = highlightedNodeId
+    ? filtered.nodes.find((node) => node.id === highlightedNodeId && node.type === "asset")
+    : null;
+
+  selectedPersonNodeData = selectedPerson
+    ? {
+        id: selectedPerson.id,
+        label: selectedPerson.label,
+        tenant_id: selectedPerson.tenant_id,
+        asset_ids: Array.isArray(selectedPerson.asset_ids) ? [...selectedPerson.asset_ids] : [],
+        recipes: Array.isArray(selectedPerson.recipes) ? [...selectedPerson.recipes] : [],
+        entity_types: Array.isArray(selectedPerson.entity_types)
+          ? [...selectedPerson.entity_types]
+          : [],
+        entity_type: selectedPerson.entity_type,
+        record_count: selectedPerson.record_count,
+        behavior_count: selectedPerson.behavior_count,
+        behaviors: Array.isArray(selectedPerson.behaviors) ? [...selectedPerson.behaviors] : [],
+        behavior_types: Array.isArray(selectedPerson.behavior_types) ? [...selectedPerson.behavior_types] : [],
+      }
+    : null;
+
+  selectedAssetNodeData = selectedAsset
+    ? {
+        id: selectedAsset.id,
+        label: selectedAsset.label,
+        dik_count: selectedAsset.dik_count,
+        behaviors: Array.isArray(selectedAsset.behaviors) ? [...selectedAsset.behaviors] : [],
+        behavior_count: selectedAsset.behavior_count,
+        tenants: Array.isArray(selectedAsset.tenants) ? [...selectedAsset.tenants] : [],
+      }
+    : null;
+
+  updateSelectionPanel(graphSummary.assets || []);
   renderGraphNetwork(filtered);
 }
 
@@ -1446,7 +2122,8 @@ async function handleReset() {
     availableTenants.clear();
     selectedAssetId = "";
     highlightedNodeId = null;
-    highlightedAssetId = null;
+    selectedPersonNodeData = null;
+    selectedAssetNodeData = null;
     tenantsView.innerHTML = `
       <div class="placeholder">
         <p>State reset. Populate the demo or submit payloads to <code>POST /ingest</code>.</p>
@@ -1457,8 +2134,10 @@ async function handleReset() {
         <p>Graph cleared. Submit new data to rebuild connections.</p>
       </div>
     `;
-    graphAssets.classList.add("placeholder");
-    graphAssets.innerHTML = "<p>No assets yet.</p>";
+    if (graphSelection) {
+      graphSelection.classList.add("hidden");
+      graphSelection.innerHTML = "";
+    }
     legendRecipes.innerHTML = "";
     recipeFilters.classList.add("placeholder");
     recipeFilters.innerHTML = "<p>No recipe edges yet.</p>";
@@ -1618,16 +2297,6 @@ function initialise() {
     } else if (action === "zoom-reset") {
       resetZoom();
     }
-  });
-
-  graphAssets.addEventListener("click", (event) => {
-    const item = event.target.closest("[data-asset-id]");
-    if (!item) {
-      return;
-    }
-    event.preventDefault();
-    const assetId = item.dataset.assetId;
-    setHighlight(assetId === highlightedNodeId ? null : assetId);
   });
 
   handleRefresh().catch((error) => {

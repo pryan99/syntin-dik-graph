@@ -37,54 +37,46 @@
       </section>
 
       <section id="graph-view" class="view">
-        <div id="graph-controls" class="graph-controls">
-          <div class="graph-legend">
-            <h3>Legend</h3>
-            <ul>
-              <li><span class="legend-swatch asset"></span>Asset Anchor</li>
-              <li><span class="legend-swatch dik"></span>DIK Node</li>
-              <li><span class="legend-swatch link"></span>Derived Link</li>
-              <li><span class="legend-swatch tenant"></span>Tenant Cluster</li>
-            </ul>
-            <div class="legend-recipes" id="legend-recipes"></div>
-          </div>
-          <div class="graph-filters">
-            <h3>Recipe Filters</h3>
-            <div id="recipe-filters" class="recipe-filters placeholder">
-              <p>Loading recipes…</p>
-            </div>
-          </div>
-          <div class="graph-tenants">
-            <h3>Tenant Filters</h3>
-            <div id="tenant-filters" class="tenant-filters placeholder">
-              <p>Loading tenants…</p>
-            </div>
-          </div>
-          <div class="graph-actions">
-            <h3>Canvas Controls</h3>
-            <div class="action-buttons">
-              <button type="button" data-action="zoom-in">Zoom In</button>
-              <button type="button" data-action="zoom-out">Zoom Out</button>
-              <button type="button" data-action="zoom-reset">Reset View</button>
-            </div>
-            <label class="toggle-assets">
-              <input type="checkbox" id="toggle-assets" checked />
-              Show Asset Anchors
-            </label>
-          </div>
-        </div>
-        <div id="graph-wrapper">
+        <div id="graph-shell" class="graph-shell">
           <div id="graph-canvas" class="graph-canvas">
-            <div class="placeholder">
+            <div class="graph-overlay" id="graph-overlay">
+              <details class="overlay-section" open>
+                <summary>Legend</summary>
+                <ul>
+                  <li><span class="legend-swatch asset"></span>Asset Anchor</li>
+                  <li><span class="legend-swatch person"></span>Person Node</li>
+                  <li><span class="legend-swatch link"></span>Derived Link</li>
+                  <li><span class="legend-swatch tenant"></span>Tenant Cluster</li>
+                </ul>
+                <div class="legend-recipes" id="legend-recipes"></div>
+              </details>
+              <details class="overlay-section" open>
+                <summary>Recipes</summary>
+                <div id="recipe-filters" class="recipe-filters placeholder">
+                  <p>Loading recipes…</p>
+                </div>
+              </details>
+              <details class="overlay-section" open>
+                <summary>Tenants</summary>
+                <div id="tenant-filters" class="tenant-filters placeholder">
+                  <p>Loading tenants…</p>
+                </div>
+              </details>
+              <div class="overlay-actions">
+                <button type="button" data-action="zoom-in" title="Zoom In">+</button>
+                <button type="button" data-action="zoom-out" title="Zoom Out">−</button>
+                <button type="button" data-action="zoom-reset" title="Reset View">⟳</button>
+                <label class="toggle-assets" title="Toggle asset anchors">
+                  <input type="checkbox" id="toggle-assets" checked />
+                  Anchors
+                </label>
+              </div>
+            </div>
+            <div class="placeholder" id="graph-placeholder">
               <p>Graph edges will appear once ingestions have been processed.</p>
             </div>
           </div>
-          <aside id="graph-info" class="graph-info">
-            <h3>Asset Overview</h3>
-            <div id="graph-assets" class="asset-list placeholder">
-              <p>No assets yet.</p>
-            </div>
-          </aside>
+          <aside id="graph-selection" class="selection-panel hidden"></aside>
         </div>
       </section>
 

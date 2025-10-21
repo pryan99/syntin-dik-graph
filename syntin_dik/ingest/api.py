@@ -15,7 +15,7 @@ from syntin_dik.adapters.database import InMemoryGraphStore
 from syntin_dik.audit import AuditLog, AuditRecord
 from syntin_dik.dik import KeyRecipe
 from syntin_dik.ingest import DIKIngestionService, IngestionResult
-from syntin_dik.ingest.demo import build_summary, load_demo_dataset
+from syntin_dik.ingest.demo import build_summary, load_demo_dataset, make_tenant_anchor_id
 from syntin_dik.keys import InMemoryKeyManager, KeyDescriptor, KeyNotFoundError
 from syntin_dik.normalization import NormalizerRegistry, create_default_registry
 
@@ -181,9 +181,7 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
     """Derive a graph network payload (nodes + links) from the summary."""
     nodes: Dict[str, Dict[str, object]] = {}
     graph = summary.get("graph", {})
-    tenant_nodes: Dict[str, str] = {}
     links: List[Dict[str, object]] = []
-    membership_pairs: set[tuple[str, str]] = set()
 
     # Asset nodes seeded from graph assets.
     for asset in graph.get("assets", []):
@@ -192,73 +190,177 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
             continue
         labels = {source.get("asset_label") for source in asset.get("sources", []) if source.get("asset_label")}
         label = next(iter(labels), link_target.split("::")[-1])
+        entity_types = sorted(
+            {
+                source.get("entity_type")
+                for source in asset.get("sources", [])
+                if source.get("entity_type")
+            }
+        )
         nodes[link_target] = {
             "id": link_target,
             "label": label,
             "type": "asset",
             "tenants": asset.get("tenants", []),
             "dik_count": asset.get("dik_count"),
+            "entity_types": entity_types,
+            "entity_type": entity_types[0] if entity_types else None,
+            "behavior_count": 0,
+            "behaviors": [],
         }
 
-    # Tenant nodes to help color/cluster in wide views.
+    person_nodes: Dict[tuple[str, str], Dict[str, object]] = {}
+    person_edge_metadata: Dict[tuple[str, str], Dict[str, object]] = {}
+
     for tenant in summary.get("tenants", []):
         tenant_id = tenant.get("tenant_id")
         if not tenant_id:
             continue
-        tenant_node_id = f"tenant::{tenant_id}"
-        tenant_nodes[tenant_id] = tenant_node_id
-        nodes.setdefault(
-            tenant_node_id,
-            {
-                "id": tenant_node_id,
-                "label": tenant_id,
-                "type": "tenant",
-                "tenant_id": tenant_id,
-            },
-        )
-
-    # DIK nodes and membership edges to tenant nodes.
-    for tenant in summary.get("tenants", []):
-        tenant_id = tenant.get("tenant_id")
-        tenant_node_id = tenant_nodes.get(tenant_id)
+        default_entity_type = tenant.get("entity_type")
         for record in tenant.get("records", []):
             asset_label = record.get("asset_label")
-            for recipe_name, dik in (record.get("dik_map") or {}).items():
-                if not dik:
-                    continue
-                node = nodes.setdefault(
-                    dik,
-                    {
-                        "id": dik,
-                        "label": f"{recipe_name.upper()} DIK",
-                        "type": "dik",
+            record_entity_type = record.get("entity_type") or default_entity_type
+            record_id = record.get("record_id")
+            recipes = list(record.get("recipes", []))
+            behaviors = record.get("behaviors") or []
+            behavior_samples = [
+                {
+                    "type": behavior.get("type"),
+                    "detail": behavior.get("detail"),
+                    "timestamp": behavior.get("timestamp"),
+                }
+                for behavior in behaviors
+                if isinstance(behavior, dict)
+            ]
+            link_targets: set[str] = set()
+            edge_targets = record.get("edge_targets") or {}
+            for target in edge_targets.values():
+                if target:
+                    link_targets.add(target)
+            if record.get("link_target"):
+                link_targets.add(record["link_target"])
+            if not link_targets:
+                continue
+            for link_target in link_targets:
+                person_key = (tenant_id, link_target)
+                node = person_nodes.get(person_key)
+                if node is None:
+                    person_id = f"person::{tenant_id}::{link_target}"
+                    node = {
+                        "id": person_id,
+                        "label": asset_label or link_target.split("::")[-1],
+                        "type": "person",
                         "tenant_id": tenant_id,
-                        "asset_label": asset_label,
-                        "recipes": [recipe_name],
-                    },
-                )
-                if "recipes" in node and recipe_name not in node["recipes"]:
-                    node["recipes"].append(recipe_name)
-                    node["label"] = f"{', '.join(r.upper() for r in node['recipes'])} DIK"
-                if tenant_node_id and (dik, tenant_node_id) not in membership_pairs:
-                    membership_pairs.add((dik, tenant_node_id))
-                    links.append(
-                        {
-                            "source": dik,
-                            "target": tenant_node_id,
-                            "type": "TENANT::membership",
-                            "metadata": {"tenant_id": tenant_id},
-                        }
-                    )
+                        "asset_ids": {link_target},
+                        "recipes": set(recipes),
+                        "entity_types": set(filter(None, [record_entity_type])),
+                        "record_ids": set(filter(None, [record_id])),
+                        "record_count": 1,
+                        "behavior_count": len(behaviors),
+                        "behaviors": [],
+                    }
+                    person_nodes[person_key] = node
+                else:
+                    node["asset_ids"].add(link_target)
+                    if asset_label and not node.get("label"):
+                        node["label"] = asset_label
+                    if record_id:
+                        node["record_ids"].add(record_id)
+                    node["record_count"] += 1
+                    node["recipes"].update(recipes)
+                    if record_entity_type:
+                        node["entity_types"].add(record_entity_type)
+                    node["behavior_count"] += len(behaviors)
 
-    # Core graph edges (DIK -> asset/link relationships).
-    for edge in graph.get("edges", []):
+                node_behaviors = node.setdefault("behaviors", [])
+                for sample in behavior_samples:
+                    if len(node_behaviors) >= 12:
+                        break
+                    node_behaviors.append(sample)
+
+                edge_key = (node["id"], link_target)
+                metadata = person_edge_metadata.get(edge_key)
+                if metadata is None:
+                    metadata = {
+                        "tenant_id": tenant_id,
+                        "entity_types": set(filter(None, [record_entity_type])),
+                        "recipes": set(recipes),
+                        "record_ids": set(filter(None, [record_id])),
+                        "record_count": 1,
+                        "behavior_count": len(behaviors),
+                        "behavior_samples": [],
+                    }
+                    person_edge_metadata[edge_key] = metadata
+                else:
+                    metadata["recipes"].update(recipes)
+                    if record_entity_type:
+                        metadata["entity_types"].add(record_entity_type)
+                    if record_id:
+                        metadata["record_ids"].add(record_id)
+                    metadata["record_count"] += 1
+                    metadata["behavior_count"] += len(behaviors)
+
+                edge_behaviors = metadata.setdefault("behavior_samples", [])
+                for sample in behavior_samples:
+                    if len(edge_behaviors) >= 12:
+                        break
+                    edge_behaviors.append(sample)
+
+    for node in person_nodes.values():
+        recipes = sorted(node["recipes"])
+        entity_types = sorted(node["entity_types"])
+        record_ids = sorted(node["record_ids"])
+        asset_ids = sorted(node["asset_ids"])
+        behavior_samples = node.get("behaviors", [])
+        behavior_types = sorted(
+            {
+                sample.get("type")
+                for sample in behavior_samples
+                if isinstance(sample, dict) and sample.get("type")
+            }
+        )
+        nodes[node["id"]] = {
+            "id": node["id"],
+            "label": node.get("label") or asset_ids[0] if asset_ids else node["id"],
+            "type": "person",
+            "tenant_id": node["tenant_id"],
+            "asset_ids": asset_ids,
+            "recipes": recipes,
+            "entity_types": entity_types,
+            "entity_type": entity_types[0] if entity_types else None,
+            "record_ids": record_ids,
+            "record_count": node["record_count"],
+            "behavior_count": node["behavior_count"],
+            "behaviors": behavior_samples,
+            "behavior_types": behavior_types,
+        }
+
+        asset_node = nodes.get(asset_ids[0]) if asset_ids else None
+        if asset_node:
+            asset_behaviors = asset_node.setdefault("behaviors", [])
+            combined = asset_behaviors + behavior_samples
+            asset_node["behaviors"] = combined[:12]
+            asset_node["behavior_count"] = asset_node.get("behavior_count", 0) + node["behavior_count"]
+
+    for (person_id, link_target), metadata in person_edge_metadata.items():
+        recipes = sorted(metadata["recipes"])
+        entity_types = sorted(metadata["entity_types"])
+        record_ids = sorted(metadata["record_ids"]) 
+        behavior_samples = metadata.get("behavior_samples", [])
         links.append(
             {
-                "source": edge.get("source"),
-                "target": edge.get("target"),
-                "type": edge.get("edge_type"),
-                "metadata": edge.get("metadata", {}),
+                "source": person_id,
+                "target": link_target,
+                "type": "PERSON::asset",
+                "metadata": {
+                    "tenant_id": metadata["tenant_id"],
+                    "entity_types": entity_types,
+                    "recipes": recipes,
+                    "record_ids": record_ids,
+                    "record_count": metadata["record_count"],
+                    "behavior_count": metadata["behavior_count"],
+                    "behavior_samples": behavior_samples,
+                },
             }
         )
 

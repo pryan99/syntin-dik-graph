@@ -5,7 +5,7 @@ VENV := .venv
 PYTHON := python3
 VENV_PYTHON := $(VENV)/bin/python
 
-.PHONY: bootstrap lint test run-local
+.PHONY: bootstrap lint test run-local run-graph
 
 bootstrap:
 	$(PYTHON) -m venv $(VENV)
@@ -48,3 +48,13 @@ run-local:
 		RUNNER=$(PYTHON); \
 	fi; \
 	$$RUNNER scripts/run_local.py
+
+run-graph:
+	if [ ! -d $(VENV) ]; then \
+		$(MAKE) bootstrap; \
+	fi
+	source $(VENV)/bin/activate
+	if ! command -v uvicorn >/dev/null 2>&1; then \
+		pip install uvicorn; \
+	fi
+	uvicorn syntin_dik.ingest.api:app --host 127.0.0.1 --port 9000

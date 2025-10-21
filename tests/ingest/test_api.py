@@ -66,8 +66,12 @@ def test_register_and_ingest_flow():
     assert network_response.status_code == 200
     network = network_response.json()
     assert any(node["type"] == "asset" for node in network["nodes"])
-    assert any(node["type"] == "dik" for node in network["nodes"])
-    assert any(link["metadata"].get("recipe") == "email" for link in network["links"])
+    assert any(node["type"] == "person" and node.get("tenant_id") == "tenant_a" for node in network["nodes"])
+    assert any(link["type"] == "PERSON::asset" for link in network["links"])
+    assert any(
+        "email" in (link["metadata"].get("recipes") or [])
+        for link in network["links"]
+    )
 
 
 def test_ingest_without_registered_key_returns_404():
@@ -104,9 +108,9 @@ def test_demo_population_creates_shared_assets():
     network_response = client.get("/graph/network")
     assert network_response.status_code == 200
     network = network_response.json()
-    assert len(network["nodes"]) >= 500
-    assert len(network["links"]) >= 500
-    assert any(link["type"] == "TENANT::membership" for link in network["links"])
+    assert len(network["nodes"]) >= 200
+    assert len(network["links"]) >= 200
+    assert any(link["type"] == "PERSON::asset" for link in network["links"])
     tenants_records = summary["tenants"][0]["records"]
     assert tenants_records
     assert tenants_records[0]["behaviors"], "Behaviors should be populated for demo records"

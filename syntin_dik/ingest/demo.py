@@ -16,8 +16,10 @@ DEFAULT_RECIPES: tuple[KeyRecipe, ...] = (
     KeyRecipe(name="email", fields=("email",)),
     KeyRecipe(name="phone", fields=("phone",)),
     KeyRecipe(name="name", fields=("name",)),
+    KeyRecipe(name="name-email", fields=("name", "email")),
     KeyRecipe(name="email-phone", fields=("email", "phone")),
     KeyRecipe(name="name-phone", fields=("name", "phone")),
+    KeyRecipe(name="name-email-phone", fields=("name", "email", "phone")),
 )
 
 
@@ -438,6 +440,7 @@ def _build_dik_index(entries: Sequence[Dict[str, object]]) -> Dict[str, Dict[str
                 "tenant_id": tenant_id,
                 "asset_label": asset_label,
                 "link_target": edge_targets.get(recipe_name, default_target),
+                "entity_type": entry.get("entity_type"),
                 "recipe": recipe_name if recipe_name in recipes else recipe_name,
             }
     return index
@@ -473,6 +476,7 @@ def _summarize_assets(
                 "dik": edge.source,
                 "tenant_id": meta.get("tenant_id"),
                 "asset_label": meta.get("asset_label"),
+                "entity_type": meta.get("entity_type"),
                 "recipe": (edge.metadata or {}).get("recipe"),
             }
         )
