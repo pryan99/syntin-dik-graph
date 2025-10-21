@@ -8,35 +8,35 @@ type GraphLegendProps = {
 
 export const GraphLegend = ({ recipes, tenantColors }: GraphLegendProps) => {
   const tenantEntries = Object.entries(tenantColors);
+  const primitives: Array<{ label: string; className: string }> = [
+    { label: "Asset Anchor", className: "asset" },
+    { label: "Person Node", className: "person" },
+    { label: "Derived Link", className: "link" },
+    { label: "Tenant Cluster", className: "tenant" },
+  ];
   return (
     <details className="overlay-section" open>
       <summary>Legend</summary>
       <div className="legend-content">
         <div className="legend-group">
           <p className="legend-subtitle">Graph Primitives</p>
-          <ul>
-            <li>
-              <span className="legend-swatch asset" />Asset Anchor
-            </li>
-            <li>
-              <span className="legend-swatch person" />Person Node
-            </li>
-            <li>
-              <span className="legend-swatch link" />Derived Link
-            </li>
-            <li>
-              <span className="legend-swatch tenant" />Tenant Cluster
-            </li>
-          </ul>
+          <div className="legend-grid">
+            {primitives.map((primitive) => (
+              <span key={primitive.label} className="legend-item">
+                <span className={`legend-swatch ${primitive.className}`} />
+                <span className="legend-item__label">{primitive.label}</span>
+              </span>
+            ))}
+          </div>
         </div>
         {recipes.length > 0 && (
           <div className="legend-group">
             <p className="legend-subtitle">Recipes</p>
-            <div className="legend-recipes">
+            <div className="legend-grid">
               {recipes.map((recipe) => (
-                <span key={recipe} className="chip chip--accent">
-                  <span className="chip-swatch" style={{ background: colorForRecipe(recipe) }} />
-                  {formatRecipeLabel(recipe)}
+                <span key={recipe} className="legend-item">
+                  <span className="legend-swatch" style={{ background: colorForRecipe(recipe) }} />
+                  <span className="legend-item__label">{formatRecipeLabel(recipe)}</span>
                 </span>
               ))}
             </div>
@@ -45,11 +45,11 @@ export const GraphLegend = ({ recipes, tenantColors }: GraphLegendProps) => {
         {tenantEntries.length > 0 && (
           <div className="legend-group">
             <p className="legend-subtitle">Tenants</p>
-            <div className="legend-recipes">
+            <div className="legend-grid">
               {tenantEntries.map(([tenant, color]) => (
-                <span key={tenant} className="chip">
-                  <span className="chip-swatch" style={{ background: color }} />
-                  {tenant}
+                <span key={tenant} className="legend-item">
+                  <span className="legend-swatch" style={{ background: color }} />
+                  <span className="legend-item__label">{tenant}</span>
                 </span>
               ))}
             </div>

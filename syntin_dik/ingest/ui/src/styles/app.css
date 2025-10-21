@@ -329,13 +329,6 @@ code {
   border-radius: 9999px;
 }
 
-.legend-recipes {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-  gap: 0.35rem 0.5rem;
-  margin-top: 0.4rem;
-}
-
 .legend-subtitle {
   margin: 0.35rem 0 0.25rem;
   font-size: var(--font-size-xs);
@@ -345,6 +338,42 @@ code {
   color: var(--color-text-subtle);
 }
 
+.legend-content {
+  display: grid;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-sm);
+}
+
+.legend-group {
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.7rem;
+  box-shadow: var(--shadow-sm);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.legend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.4rem 0.6rem;
+  margin-top: 0.4rem;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.legend-item__label {
+  white-space: nowrap;
+}
+
+.legend-item .legend-swatch,
+.legend-item .chip-swatch,
 .legend-swatch {
   display: inline-block;
   width: 0.75rem;
