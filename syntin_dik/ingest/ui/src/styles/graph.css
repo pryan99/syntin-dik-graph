@@ -83,7 +83,7 @@
   opacity: 0.25;
 }
 
-.graph-node.highlighted circle {
+.graph-node.highlighted > circle {
   stroke: var(--color-warning);
   stroke-width: 3;
 }

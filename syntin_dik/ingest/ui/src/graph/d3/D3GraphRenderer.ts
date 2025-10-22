@@ -357,6 +357,7 @@ export class D3GraphRenderer implements GraphRenderer {
     const entries = nodeData.dik_entries.slice(0, 6);
     const angleStep = (Math.PI * 2) / Math.max(entries.length, 1);
     const insetRadius = Math.max(expandedRadius - 24, 16);
+    const bubbleRadius = entries.length === 1 ? Math.max(expandedRadius - 16, 18) : 12;
 
     const innerNodes: InsetNodeDatum[] = entries.map((entry, index) => {
       const angle = angleStep * index;
@@ -402,7 +403,7 @@ export class D3GraphRenderer implements GraphRenderer {
     nodeLayer
       .append("circle")
       .attr("class", "dik-inset-circle")
-      .attr("r", entries.length === 1 ? Math.max(expandedRadius - 16, 18) : 12)
+      .attr("r", bubbleRadius)
       .attr("fill", (d) => colorForRecipe(d.entry.recipe));
 
     nodeLayer
@@ -414,7 +415,24 @@ export class D3GraphRenderer implements GraphRenderer {
 
     nodeLayer.append("title").text((d) => `${d.entry.recipe}: ${d.entry.value}`);
 
+    const clampToCircle = (node: InsetNodeDatum) => {
+      const maxDistance = Math.max(insetRadius - (bubbleRadius + 2), 0);
+      if (maxDistance === 0) {
+        node.x = 0;
+        node.y = 0;
+        return;
+      }
+      const distance = Math.sqrt(node.x * node.x + node.y * node.y);
+      if (distance > maxDistance) {
+        const scale = maxDistance / distance;
+        node.x *= scale;
+        node.y *= scale;
+      }
+    };
+
     const updateLayout = () => {
+      innerNodes.forEach(clampToCircle);
+
       linkLayer
         .attr("x1", ([i]) => innerNodes[i].x)
         .attr("y1", ([i]) => innerNodes[i].y)
@@ -432,7 +450,7 @@ export class D3GraphRenderer implements GraphRenderer {
       .force("charge", d3.forceManyBody().strength(-28))
       .force(
         "collision",
-        d3.forceCollide(entries.length === 1 ? Math.max(expandedRadius - 16, 18) : 14),
+        d3.forceCollide(bubbleRadius + 2),
       )
       .alpha(0.8)
       .alphaDecay(0.12)
