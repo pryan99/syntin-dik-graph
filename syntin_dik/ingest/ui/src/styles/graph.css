@@ -88,6 +88,10 @@
   stroke-width: 3;
 }
 
+.dik-expanded {
+  stroke-width: 2.5px !important;
+}
+
 .legend-subtitle {
   margin: 0.35rem 0 0.25rem;
   font-size: var(--font-size-xs);
@@ -156,31 +160,18 @@
   background: #fb923c;
 }
 
-.dik-overlay {
+.dik-bubbles,
+.dik-bubble {
   pointer-events: none;
 }
 
-.dik-petal-circle {
-  fill: var(--color-primary);
-  opacity: 0.85;
+.dik-bubble-circle {
+  opacity: 0.9;
   stroke: rgba(15, 23, 42, 0.18);
-  stroke-width: 1.5px;
+  stroke-width: 1.2px;
 }
 
-.dik-petal-text {
-  font-size: var(--font-size-xs);
-  font-weight: 700;
-  fill: #0f172a;
-  text-transform: uppercase;
-  pointer-events: none;
-}
-
-.dik-petal-text tspan:last-child {
-  font-weight: 600;
-  text-transform: none;
-}
-
-.dik-petal-more {
+.dik-bubble-more {
   font-size: var(--font-size-xs);
   font-weight: 600;
   fill: var(--color-text-subtle);

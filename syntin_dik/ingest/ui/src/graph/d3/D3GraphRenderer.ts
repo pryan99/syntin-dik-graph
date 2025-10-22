@@ -23,6 +23,8 @@ const dikPreview = (value: string) => {
   return `${value.slice(0, 4)}…${value.slice(-1)}`;
 };
 
+const isPersonNode = (node: NetworkNode) => node.type === "person";
+
 const linkStroke = (link: NetworkLink) => {
   const recipe = toRecipeKey((link.metadata?.recipe as string | undefined) ?? null);
   if (recipe) {
@@ -61,15 +63,10 @@ export class D3GraphRenderer implements GraphRenderer {
     | null = null;
   private graph: NetworkGraph | null = null;
   private dimensions = { width: 900, height: 600 };
-  private simulationNodes: (NetworkNode & d3.SimulationNodeDatum)[] | null = null;
-  private dikOverlay:
-    | {
-        group: d3.Selection<SVGGElement, unknown, null, undefined>;
-        petals: d3.Selection<SVGGElement, { angle: number; entry: { recipe: string; value: string } }, SVGGElement, unknown>;
-        radius: number;
-        nodeId: string;
-      }
-    | null = null;
+
+  private nodeRadius(node: NetworkNode): number {
+    return node.type === "asset" ? 24 : 20;
+  }
 
   initialise(canvas: HTMLElement, graph: NetworkGraph, options?: GraphRendererOptions): void {
     this.options = options;
@@ -118,7 +115,7 @@ export class D3GraphRenderer implements GraphRenderer {
     if (!nodeId) {
       this.nodeSelection.classed("highlighted", false).classed("dimmed", false);
       this.linkSelection.classed("highlighted", false).classed("dimmed", false);
-      this.renderDikOverlay(null);
+      this.clearDikOverlay();
       return;
     }
 
@@ -151,6 +148,17 @@ export class D3GraphRenderer implements GraphRenderer {
     this.renderDikOverlay(nodeId);
   }
 
+  private clearDikOverlay(): void {
+    if (!this.nodeSelection) {
+      return;
+    }
+    this.nodeSelection.selectAll(".dik-bubbles").remove();
+    this.nodeSelection
+      .select("circle")
+      .classed("dik-expanded", false)
+      .attr("r", (d) => this.nodeRadius(d));
+  }
+
   destroy(): void {
     this.simulation?.stop();
     if (this.svg) {
@@ -172,7 +180,6 @@ export class D3GraphRenderer implements GraphRenderer {
     this.graph = graph;
 
     this.container.selectAll("*").remove();
-    this.renderDikOverlay(null);
 
     const nodes = (graph.nodes || []).map((node) => ({ ...node })) as (NetworkNode &
       d3.SimulationNodeDatum)[];
@@ -230,7 +237,7 @@ export class D3GraphRenderer implements GraphRenderer {
 
     this.nodeSelection
       .append("circle")
-      .attr("r", (d) => (d.type === "asset" ? 24 : 20))
+      .attr("r", (d) => this.nodeRadius(d))
       .attr("fill", (d) => nodeColor(d))
       .attr("stroke", "#0f172a")
       .attr("stroke-width", 1.5);
@@ -271,115 +278,69 @@ export class D3GraphRenderer implements GraphRenderer {
         (d) => `translate(${d.x ?? 0}, ${d.y ?? 0})`,
       );
 
-      this.positionDikOverlay();
     });
   }
 
   private renderDikOverlay(nodeId: string | null): void {
-    if (!this.container) {
+    this.clearDikOverlay();
+
+    if (!nodeId || !this.nodeSelection || !this.graph) {
       return;
     }
 
-    if (this.dikOverlay) {
-      this.dikOverlay.group.remove();
-      this.dikOverlay = null;
-    }
-
-    if (!nodeId || !this.graph) {
-      return;
-    }
-
-    const node = this.graph.nodes.find((entry) => entry.id === nodeId) as
-      | (NetworkNode & { dik_entries?: { recipe: string; value: string }[] })
+    const nodeData = this.graph.nodes.find((entry) => entry.id === nodeId) as
+      | (NetworkNode & { dik_entries?: { recipe: string; value: string }[]; dik_count?: number })
       | undefined;
 
-    if (!node || !Array.isArray(node.dik_entries) || !node.dik_entries.length) {
+    if (!nodeData || !isPersonNode(nodeData) || !Array.isArray(nodeData.dik_entries) || !nodeData.dik_entries.length) {
       return;
     }
 
-    const entries = node.dik_entries.slice(0, 10);
-    const radius = 52;
-    const angleStep = (Math.PI * 2) / entries.length;
-    const overlayData = entries.map((entry, index) => ({
-      entry,
-      angle: angleStep * index,
-    }));
+    const selected = this.nodeSelection.filter((d) => d.id === nodeId);
+    if (!selected || selected.empty()) {
+      return;
+    }
 
-    const overlayGroup = this.container.append("g").attr("class", "dik-overlay");
-    const petals = overlayGroup
-      .selectAll<SVGGElement, typeof overlayData[number]>("g.dik-petal")
-      .data(overlayData)
+    selected
+      .select("circle")
+      .attr("r", (d) => this.nodeRadius(d) + 18)
+      .classed("dik-expanded", true);
+
+    const container = selected.append("g").attr("class", "dik-bubbles");
+    const entries = nodeData.dik_entries.slice(0, 8);
+    const angleStep = (Math.PI * 2) / Math.max(entries.length, 1);
+    const orbitRadius = this.nodeRadius(nodeData) + 12;
+
+    const bubbles = container
+      .selectAll<SVGGElement, (typeof entries)[number]>("g")
+      .data(entries)
       .enter()
       .append("g")
-      .attr("class", "dik-petal");
+      .attr("class", "dik-bubble")
+      .attr("transform", (_d, index) => {
+        const angle = angleStep * index;
+        const x = Math.cos(angle) * orbitRadius;
+        const y = Math.sin(angle) * orbitRadius;
+        return `translate(${x}, ${y})`;
+      });
 
-    petals
+    bubbles
       .append("circle")
-      .attr("class", "dik-petal-circle")
-      .attr("r", 18)
-      .attr("fill", (d) => colorForRecipe(d.entry.recipe));
+      .attr("class", "dik-bubble-circle")
+      .attr("r", 10)
+      .attr("fill", (d) => colorForRecipe(d.recipe));
 
-    const label = petals
-      .append("text")
-      .attr("class", "dik-petal-text")
-      .attr("text-anchor", "middle");
+    bubbles.append("title").text((d) => `${d.recipe}: ${d.value}`);
 
-    label
-      .append("tspan")
-      .attr("x", 0)
-      .attr("dy", "-0.1em")
-      .text((d) => recipeAbbreviation(d.entry.recipe || ""));
-
-    label
-      .append("tspan")
-      .attr("x", 0)
-      .attr("dy", "1.1em")
-      .text((d) => dikPreview(d.entry.value || ""));
-
-    petals.append("title").text(
-      (d) => `${d.entry.recipe}: ${d.entry.value}`,
-    );
-
-    const remaining = (node.dik_count ?? entries.length) - entries.length;
+    const remaining = (nodeData.dik_count ?? nodeData.dik_entries.length) - entries.length;
     if (remaining > 0) {
-      overlayGroup
+      container
         .append("text")
-        .attr("class", "dik-petal-more")
+        .attr("class", "dik-bubble-more")
         .attr("text-anchor", "middle")
-        .attr("y", radius + 22)
+        .attr("y", orbitRadius + 18)
         .text(`+${remaining} more`);
     }
-
-    this.dikOverlay = {
-      group: overlayGroup,
-      petals,
-      radius,
-      nodeId,
-    };
-
-    this.positionDikOverlay();
-  }
-
-  private positionDikOverlay(): void {
-    if (!this.dikOverlay || !this.simulationNodes) {
-      return;
-    }
-
-    const hostNode = this.simulationNodes.find((entry) => entry.id === this.dikOverlay?.nodeId);
-    if (!hostNode || hostNode.x === undefined || hostNode.y === undefined) {
-      return;
-    }
-
-    const originX = hostNode.x ?? 0;
-    const originY = hostNode.y ?? 0;
-
-    this.dikOverlay.group.attr("transform", `translate(${originX}, ${originY})`);
-
-    this.dikOverlay.petals.attr("transform", (d) => {
-      const x = Math.cos(d.angle) * this.dikOverlay!.radius;
-      const y = Math.sin(d.angle) * this.dikOverlay!.radius;
-      return `translate(${x}, ${y})`;
-    });
   }
 
   zoomIn(): void {
