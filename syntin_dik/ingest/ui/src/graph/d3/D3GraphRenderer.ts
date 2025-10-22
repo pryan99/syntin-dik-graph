@@ -98,7 +98,7 @@ export class D3GraphRenderer implements GraphRenderer {
           this.container.attr("transform", event.transform);
         }
       });
-    this.svg.call(this.zoom as never);
+    this.svg.call(this.zoom as never).on("dblclick.zoom", null);
 
     this.renderGraph(graph);
   }
