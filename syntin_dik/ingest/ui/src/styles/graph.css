@@ -199,10 +199,3 @@
   fill: #0f172a;
   pointer-events: none;
 }
-
-.dik-inset-more {
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-  fill: var(--color-text-subtle);
-  pointer-events: none;
-}

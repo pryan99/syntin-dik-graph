@@ -354,7 +354,7 @@ export class D3GraphRenderer implements GraphRenderer {
     }
 
     const container = selected.append("g").attr("class", "dik-inset");
-    const entries = nodeData.dik_entries.slice(0, 6);
+    const entries = [...nodeData.dik_entries];
     const angleStep = (Math.PI * 2) / Math.max(entries.length, 1);
     const insetRadius = Math.max(expandedRadius - 24, 16);
     const bubbleRadius = entries.length === 1 ? Math.max(expandedRadius - 16, 18) : 12;
@@ -415,16 +415,16 @@ export class D3GraphRenderer implements GraphRenderer {
 
     nodeLayer.append("title").text((d) => `${d.entry.recipe}: ${d.entry.value}`);
 
+    const movementRadius = Math.max(insetRadius - (bubbleRadius + 2), 6);
     const clampToCircle = (node: InsetNodeDatum) => {
-      const maxDistance = Math.max(insetRadius - (bubbleRadius + 2), 0);
-      if (maxDistance === 0) {
+      if (movementRadius <= 0) {
         node.x = 0;
         node.y = 0;
         return;
       }
-      const distance = Math.sqrt(node.x * node.x + node.y * node.y);
-      if (distance > maxDistance) {
-        const scale = maxDistance / distance;
+      const distance = Math.hypot(node.x, node.y);
+      if (distance > movementRadius) {
+        const scale = movementRadius / distance;
         node.x *= scale;
         node.y *= scale;
       }
@@ -447,13 +447,10 @@ export class D3GraphRenderer implements GraphRenderer {
     const innerSimulation = d3
       .forceSimulation(innerNodes)
       .force("center", d3.forceCenter(0, 0))
-      .force("charge", d3.forceManyBody().strength(-28))
-      .force(
-        "collision",
-        d3.forceCollide(bubbleRadius + 2),
-      )
-      .alpha(0.8)
-      .alphaDecay(0.12)
+      .force("charge", d3.forceManyBody().strength(-18))
+      .force("collision", d3.forceCollide(bubbleRadius + 4))
+      .alpha(0.85)
+      .alphaDecay(0.09)
       .on("tick", updateLayout);
 
     this.insetSimulation = innerSimulation;
@@ -462,7 +459,7 @@ export class D3GraphRenderer implements GraphRenderer {
       .drag<SVGGElement, InsetNodeDatum>()
       .on("start", (event, datum) => {
         if (!event.active) {
-          innerSimulation.alphaTarget(0.4).restart();
+          innerSimulation.alphaTarget(0.35).restart();
         }
         datum.fx = datum.x;
         datum.fy = datum.y;
@@ -484,15 +481,6 @@ export class D3GraphRenderer implements GraphRenderer {
       .style("cursor", "grab")
       .call(insetDrag as never);
 
-    const remaining = (nodeData.dik_count ?? nodeData.dik_entries.length) - entries.length;
-    if (remaining > 0) {
-      container
-        .append("text")
-        .attr("class", "dik-inset-more")
-        .attr("text-anchor", "middle")
-        .attr("y", expandedRadius - 6)
-        .text(`+${remaining} more`);
-    }
   }
 
   zoomIn(): void {
