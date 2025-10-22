@@ -164,11 +164,22 @@
   stroke-width: 3px !important;
 }
 
-.dik-inset,
-.dik-inset-node,
-.dik-inset-links,
-.dik-inset-link {
+.dik-inset {
   pointer-events: none;
+}
+
+.dik-inset-links,
+.dik-inset-nodes {
+  pointer-events: none;
+}
+
+.dik-inset-node {
+  pointer-events: all;
+  cursor: grab;
+}
+
+.dik-inset-node:active {
+  cursor: grabbing;
 }
 
 .dik-inset-link {

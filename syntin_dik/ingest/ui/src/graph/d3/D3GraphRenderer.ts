@@ -8,6 +8,16 @@ const ASSET_COLOR = "#0d9488";
 const PERSON_COLOR = "#2563eb";
 const LINK_COLOR = "#6366f1";
 
+type InsetNodeDatum = {
+  entry: { recipe: string; value: string };
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  fx?: number | null;
+  fy?: number | null;
+};
+
 const recipeAbbreviation = (recipe: string) =>
   recipe
     .split(/[-_]/)
@@ -63,6 +73,9 @@ export class D3GraphRenderer implements GraphRenderer {
     | null = null;
   private graph: NetworkGraph | null = null;
   private dimensions = { width: 900, height: 600 };
+  private simulationNodes: (NetworkNode & d3.SimulationNodeDatum)[] = [];
+  private insetSimulation: d3.Simulation<InsetNodeDatum, undefined> | null = null;
+  private insetNodes: InsetNodeDatum[] = [];
 
   private nodeRadius(node: NetworkNode): number {
     return node.type === "asset" ? 24 : 20;
@@ -157,6 +170,20 @@ export class D3GraphRenderer implements GraphRenderer {
       .select("circle")
       .classed("dik-expanded", false)
       .attr("r", (d) => this.nodeRadius(d));
+
+    if (this.insetSimulation) {
+      this.insetSimulation.stop();
+      this.insetSimulation = null;
+    }
+    this.insetNodes = [];
+
+    if (this.simulation && this.simulationNodes.length) {
+      this.simulationNodes.forEach((node) => {
+        node.fx = undefined;
+        node.fy = undefined;
+      });
+      this.simulation.alphaTarget(0).restart();
+    }
   }
 
   destroy(): void {
@@ -171,6 +198,9 @@ export class D3GraphRenderer implements GraphRenderer {
     this.linkSelection = null;
     this.simulation = null;
     this.graph = null;
+    this.simulationNodes = [];
+    this.insetSimulation = null;
+    this.insetNodes = [];
   }
 
   private renderGraph(graph: NetworkGraph): void {
@@ -309,68 +339,132 @@ export class D3GraphRenderer implements GraphRenderer {
       .attr("r", expandedRadius)
       .classed("dik-expanded", true);
 
+    if (this.simulation && this.simulationNodes.length) {
+      const datum = this.simulationNodes.find((entry) => entry.id === nodeId);
+      if (datum) {
+        datum.fx = datum.x;
+        datum.fy = datum.y;
+      }
+      this.simulation.alphaTarget(0.1).restart();
+    }
+
+    if (this.insetSimulation) {
+      this.insetSimulation.stop();
+      this.insetSimulation = null;
+    }
+
     const container = selected.append("g").attr("class", "dik-inset");
     const entries = nodeData.dik_entries.slice(0, 6);
     const angleStep = (Math.PI * 2) / Math.max(entries.length, 1);
-    const insetRadius = expandedRadius - 18;
+    const insetRadius = Math.max(expandedRadius - 24, 16);
 
-    const positions = entries.map((entry, index) => {
+    const innerNodes: InsetNodeDatum[] = entries.map((entry, index) => {
       const angle = angleStep * index;
       const radius = entries.length === 1 ? 0 : insetRadius;
       return {
         entry,
-        angle,
         x: Math.cos(angle) * radius,
         y: Math.sin(angle) * radius,
+        vx: 0,
+        vy: 0,
+        fx: null,
+        fy: null,
       };
     });
 
+    this.insetNodes = innerNodes;
+
     const linkPairs: Array<[number, number]> = [];
-    for (let i = 0; i < positions.length; i += 1) {
-      for (let j = i + 1; j < positions.length; j += 1) {
+    for (let i = 0; i < innerNodes.length; i += 1) {
+      for (let j = i + 1; j < innerNodes.length; j += 1) {
         linkPairs.push([i, j]);
       }
     }
 
-    container
+    const linkLayer = container
       .append("g")
       .attr("class", "dik-inset-links")
-      .selectAll("line")
+      .selectAll<SVGLineElement, typeof linkPairs[number]>("line")
       .data(linkPairs)
       .enter()
       .append("line")
-      .attr("class", "dik-inset-link")
-      .attr("x1", ([i]) => positions[i].x)
-      .attr("y1", ([i]) => positions[i].y)
-      .attr("x2", ([, j]) => positions[j].x)
-      .attr("y2", ([, j]) => positions[j].y)
-      .attr("stroke", "rgba(15, 23, 42, 0.18)")
-      .attr("stroke-width", 1);
+      .attr("class", "dik-inset-link");
 
-    const bubbleGroup = container
+    const nodeLayer = container
       .append("g")
       .attr("class", "dik-inset-nodes")
-      .selectAll<SVGGElement, typeof positions[number]>("g")
-      .data(positions)
+      .selectAll<SVGGElement, InsetNodeDatum>("g")
+      .data(innerNodes)
       .enter()
       .append("g")
-      .attr("class", "dik-inset-node")
-      .attr("transform", (d) => `translate(${d.x}, ${d.y})`);
+      .attr("class", "dik-inset-node");
 
-    bubbleGroup
+    nodeLayer
       .append("circle")
       .attr("class", "dik-inset-circle")
-      .attr("r", entries.length === 1 ? expandedRadius - 10 : 12)
+      .attr("r", entries.length === 1 ? Math.max(expandedRadius - 16, 18) : 12)
       .attr("fill", (d) => colorForRecipe(d.entry.recipe));
 
-    bubbleGroup
+    nodeLayer
       .append("text")
       .attr("class", "dik-inset-text")
       .attr("text-anchor", "middle")
       .attr("dy", "0.35em")
       .text((d) => recipeAbbreviation(d.entry.recipe || ""));
 
-    bubbleGroup.append("title").text((d) => `${d.entry.recipe}: ${d.entry.value}`);
+    nodeLayer.append("title").text((d) => `${d.entry.recipe}: ${d.entry.value}`);
+
+    const updateLayout = () => {
+      linkLayer
+        .attr("x1", ([i]) => innerNodes[i].x)
+        .attr("y1", ([i]) => innerNodes[i].y)
+        .attr("x2", ([, j]) => innerNodes[j].x)
+        .attr("y2", ([, j]) => innerNodes[j].y);
+
+      nodeLayer.attr("transform", (d) => `translate(${d.x}, ${d.y})`);
+    };
+
+    updateLayout();
+
+    const innerSimulation = d3
+      .forceSimulation(innerNodes)
+      .force("center", d3.forceCenter(0, 0))
+      .force("charge", d3.forceManyBody().strength(-28))
+      .force(
+        "collision",
+        d3.forceCollide(entries.length === 1 ? Math.max(expandedRadius - 16, 18) : 14),
+      )
+      .alpha(0.8)
+      .alphaDecay(0.12)
+      .on("tick", updateLayout);
+
+    this.insetSimulation = innerSimulation;
+
+    const insetDrag = d3
+      .drag<SVGGElement, InsetNodeDatum>()
+      .on("start", (event, datum) => {
+        if (!event.active) {
+          innerSimulation.alphaTarget(0.4).restart();
+        }
+        datum.fx = datum.x;
+        datum.fy = datum.y;
+      })
+      .on("drag", (event, datum) => {
+        datum.fx = event.x;
+        datum.fy = event.y;
+      })
+      .on("end", (event, datum) => {
+        if (!event.active) {
+          innerSimulation.alphaTarget(0);
+        }
+        datum.fx = null;
+        datum.fy = null;
+      });
+
+    nodeLayer
+      .style("pointer-events", "all")
+      .style("cursor", "grab")
+      .call(insetDrag as never);
 
     const remaining = (nodeData.dik_count ?? nodeData.dik_entries.length) - entries.length;
     if (remaining > 0) {
