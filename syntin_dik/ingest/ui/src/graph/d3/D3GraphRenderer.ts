@@ -157,6 +157,14 @@ export class D3GraphRenderer implements GraphRenderer {
       .select("circle")
       .classed("dik-expanded", false)
       .attr("r", (d) => this.nodeRadius(d));
+
+    if (this.simulation && this.simulationNodes) {
+      this.simulationNodes.forEach((node) => {
+        node.fx = undefined;
+        node.fy = undefined;
+      });
+      this.simulation.alphaTarget(0).restart();
+    }
   }
 
   destroy(): void {
@@ -308,6 +316,15 @@ export class D3GraphRenderer implements GraphRenderer {
       .select("circle")
       .attr("r", expandedRadius)
       .classed("dik-expanded", true);
+
+    if (this.simulation && this.simulationNodes) {
+      const datum = this.simulationNodes.find((entry) => entry.id === nodeId);
+      if (datum) {
+        datum.fx = datum.x;
+        datum.fy = datum.y;
+      }
+      this.simulation.alphaTarget(0.12).restart();
+    }
 
     const container = selected.append("g").attr("class", "dik-inset");
     const entries = nodeData.dik_entries.slice(0, 6);
