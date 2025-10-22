@@ -160,18 +160,36 @@
   background: #fb923c;
 }
 
-.dik-bubbles,
-.dik-bubble {
+.dik-expanded {
+  stroke-width: 3px !important;
+}
+
+.dik-inset,
+.dik-inset-node,
+.dik-inset-links,
+.dik-inset-link {
   pointer-events: none;
 }
 
-.dik-bubble-circle {
-  opacity: 0.9;
+.dik-inset-link {
   stroke: rgba(15, 23, 42, 0.18);
-  stroke-width: 1.2px;
+  stroke-width: 1;
 }
 
-.dik-bubble-more {
+.dik-inset-circle {
+  opacity: 0.92;
+  stroke: rgba(15, 23, 42, 0.2);
+  stroke-width: 1.4px;
+}
+
+.dik-inset-text {
+  font-size: 0.6rem;
+  font-weight: 700;
+  fill: #0f172a;
+  pointer-events: none;
+}
+
+.dik-inset-more {
   font-size: var(--font-size-xs);
   font-weight: 600;
   fill: var(--color-text-subtle);

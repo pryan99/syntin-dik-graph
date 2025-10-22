@@ -152,7 +152,7 @@ export class D3GraphRenderer implements GraphRenderer {
     if (!this.nodeSelection) {
       return;
     }
-    this.nodeSelection.selectAll(".dik-bubbles").remove();
+    this.nodeSelection.selectAll(".dik-inset").remove();
     this.nodeSelection
       .select("circle")
       .classed("dik-expanded", false)
@@ -301,44 +301,84 @@ export class D3GraphRenderer implements GraphRenderer {
       return;
     }
 
+    const baseRadius = this.nodeRadius(nodeData);
+    const expandedRadius = baseRadius + 28;
+
     selected
       .select("circle")
-      .attr("r", (d) => this.nodeRadius(d) + 18)
+      .attr("r", expandedRadius)
       .classed("dik-expanded", true);
 
-    const container = selected.append("g").attr("class", "dik-bubbles");
-    const entries = nodeData.dik_entries.slice(0, 8);
+    const container = selected.append("g").attr("class", "dik-inset");
+    const entries = nodeData.dik_entries.slice(0, 6);
     const angleStep = (Math.PI * 2) / Math.max(entries.length, 1);
-    const orbitRadius = this.nodeRadius(nodeData) + 12;
+    const insetRadius = expandedRadius - 18;
 
-    const bubbles = container
-      .selectAll<SVGGElement, (typeof entries)[number]>("g")
-      .data(entries)
+    const positions = entries.map((entry, index) => {
+      const angle = angleStep * index;
+      const radius = entries.length === 1 ? 0 : insetRadius;
+      return {
+        entry,
+        angle,
+        x: Math.cos(angle) * radius,
+        y: Math.sin(angle) * radius,
+      };
+    });
+
+    const linkPairs: Array<[number, number]> = [];
+    for (let i = 0; i < positions.length; i += 1) {
+      for (let j = i + 1; j < positions.length; j += 1) {
+        linkPairs.push([i, j]);
+      }
+    }
+
+    container
+      .append("g")
+      .attr("class", "dik-inset-links")
+      .selectAll("line")
+      .data(linkPairs)
+      .enter()
+      .append("line")
+      .attr("class", "dik-inset-link")
+      .attr("x1", ([i]) => positions[i].x)
+      .attr("y1", ([i]) => positions[i].y)
+      .attr("x2", ([, j]) => positions[j].x)
+      .attr("y2", ([, j]) => positions[j].y)
+      .attr("stroke", "rgba(15, 23, 42, 0.18)")
+      .attr("stroke-width", 1);
+
+    const bubbleGroup = container
+      .append("g")
+      .attr("class", "dik-inset-nodes")
+      .selectAll<SVGGElement, typeof positions[number]>("g")
+      .data(positions)
       .enter()
       .append("g")
-      .attr("class", "dik-bubble")
-      .attr("transform", (_d, index) => {
-        const angle = angleStep * index;
-        const x = Math.cos(angle) * orbitRadius;
-        const y = Math.sin(angle) * orbitRadius;
-        return `translate(${x}, ${y})`;
-      });
+      .attr("class", "dik-inset-node")
+      .attr("transform", (d) => `translate(${d.x}, ${d.y})`);
 
-    bubbles
+    bubbleGroup
       .append("circle")
-      .attr("class", "dik-bubble-circle")
-      .attr("r", 10)
-      .attr("fill", (d) => colorForRecipe(d.recipe));
+      .attr("class", "dik-inset-circle")
+      .attr("r", entries.length === 1 ? expandedRadius - 10 : 12)
+      .attr("fill", (d) => colorForRecipe(d.entry.recipe));
 
-    bubbles.append("title").text((d) => `${d.recipe}: ${d.value}`);
+    bubbleGroup
+      .append("text")
+      .attr("class", "dik-inset-text")
+      .attr("text-anchor", "middle")
+      .attr("dy", "0.35em")
+      .text((d) => recipeAbbreviation(d.entry.recipe || ""));
+
+    bubbleGroup.append("title").text((d) => `${d.entry.recipe}: ${d.entry.value}`);
 
     const remaining = (nodeData.dik_count ?? nodeData.dik_entries.length) - entries.length;
     if (remaining > 0) {
       container
         .append("text")
-        .attr("class", "dik-bubble-more")
+        .attr("class", "dik-inset-more")
         .attr("text-anchor", "middle")
-        .attr("y", orbitRadius + 18)
+        .attr("y", expandedRadius - 6)
         .text(`+${remaining} more`);
     }
   }
