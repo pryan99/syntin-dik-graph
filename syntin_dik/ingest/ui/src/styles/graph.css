@@ -155,3 +155,34 @@
 .legend-swatch.tenant {
   background: #fb923c;
 }
+
+.dik-overlay {
+  pointer-events: none;
+}
+
+.dik-petal-circle {
+  fill: var(--color-primary);
+  opacity: 0.85;
+  stroke: rgba(15, 23, 42, 0.18);
+  stroke-width: 1.5px;
+}
+
+.dik-petal-text {
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  fill: #0f172a;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.dik-petal-text tspan:last-child {
+  font-weight: 600;
+  text-transform: none;
+}
+
+.dik-petal-more {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  fill: var(--color-text-subtle);
+  pointer-events: none;
+}

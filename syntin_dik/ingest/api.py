@@ -258,6 +258,7 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
                         "record_count": 1,
                         "behavior_count": len(behaviors),
                         "behaviors": [],
+                        "dik_map": {},
                     }
                     person_nodes[person_key] = node
                 else:
@@ -271,6 +272,15 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
                     if record_entity_type:
                         node["entity_types"].add(record_entity_type)
                     node["behavior_count"] += len(behaviors)
+
+                record_dik_map = record.get("dik_map") or {}
+                if record_dik_map:
+                    node_dik_map = node.setdefault("dik_map", {})
+                    for recipe_name, dik_value in record_dik_map.items():
+                        if not dik_value:
+                            continue
+                        values = node_dik_map.setdefault(recipe_name, set())
+                        values.add(dik_value)
 
                 node_behaviors = node.setdefault("behaviors", [])
                 for sample in behavior_samples:
@@ -319,6 +329,17 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
                 if isinstance(sample, dict) and sample.get("type")
             }
         )
+        dik_map_raw = node.get("dik_map") or {}
+        dik_map: Dict[str, List[str]] = {
+            recipe: sorted(values)
+            for recipe, values in dik_map_raw.items()
+        }
+        dik_entries = [
+            {"recipe": recipe, "value": value}
+            for recipe, values in dik_map.items()
+            for value in values
+        ]
+
         nodes[node["id"]] = {
             "id": node["id"],
             "label": node.get("label") or asset_ids[0] if asset_ids else node["id"],
@@ -333,6 +354,8 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
             "behavior_count": node["behavior_count"],
             "behaviors": behavior_samples,
             "behavior_types": behavior_types,
+            "dik_entries": dik_entries[:12],
+            "dik_count": sum(len(values) for values in dik_map.values()),
         }
 
         asset_node = nodes.get(asset_ids[0]) if asset_ids else None

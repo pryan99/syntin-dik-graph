@@ -83,6 +83,8 @@ export type NetworkNode = {
   behavior_count?: number;
   behaviors?: BehaviorEvent[];
   color?: string;
+  dik_entries?: { recipe: string; value: string }[];
+  dik_count?: number;
   [key: string]: unknown;
 };
 
