@@ -11,7 +11,9 @@ export const GraphLegend = ({ recipes, tenantColors }: GraphLegendProps) => {
   const primitives: Array<{ label: string; className: string }> = [
     { label: "Asset Anchor", className: "asset" },
     { label: "Person Node", className: "person" },
+    { label: "Behavior Node", className: "behavior" },
     { label: "Derived Link", className: "link" },
+    { label: "Behavior Link", className: "behavior-link" },
     { label: "Tenant Cluster", className: "tenant" },
   ];
   return (

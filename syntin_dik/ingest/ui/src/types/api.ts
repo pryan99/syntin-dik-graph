@@ -69,7 +69,7 @@ export type SummaryResponse = {
   audit: AuditSummary;
 };
 
-export type NetworkNodeType = "asset" | "person";
+export type NetworkNodeType = "asset" | "person" | "behavior";
 
 export type NetworkNode = {
   id: string;
@@ -85,12 +85,17 @@ export type NetworkNode = {
   color?: string;
   dik_entries?: { recipe: string; value: string }[];
   dik_count?: number;
+  behavior_types?: string[];
+  record_ids?: string[];
+  record_count?: number;
+  attribute_values?: Record<string, string[]>;
   [key: string]: unknown;
 };
 
 export type NetworkLink = {
   source: string;
   target: string;
+  type?: string;
   recipe?: string | null;
   link_type?: string | null;
   metadata?: Record<string, unknown>;

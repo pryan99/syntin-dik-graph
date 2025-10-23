@@ -113,12 +113,71 @@ def test_demo_population_creates_shared_assets():
     assert any(link["type"] == "PERSON::asset" for link in network["links"])
     tenants_records = summary["tenants"][0]["records"]
     assert tenants_records
-    assert tenants_records[0]["behaviors"], "Behaviors should be populated for demo records"
+    behavior_records = [record for record in tenants_records if record.get("entity_type") == "behavior"]
+    assert behavior_records, "Expected dedicated behavior records in the demo dataset"
+    assert behavior_records[0]["behaviors"], "Behavior records should include event samples"
 
 
 def test_ui_root_serves_frontend():
     client = get_client()
     response = client.get("/")
     assert response.status_code == 200
-    assert "<!DOCTYPE html>" in response.text
+    assert "<!doctype html>" in response.text.lower()
     assert "Syntin DIK Explorer" in response.text
+
+
+def test_behavior_ingest_creates_behavior_node_and_edge():
+    client = get_client()
+    client.post("/reset")
+
+    descriptor = {"scope": "tenant", "identifier": "tenant_behavior", "version": 1}
+    register_payload = {**descriptor, "material": "behavior-key"}
+    register_response = client.post("/keys/register", json=register_payload)
+    assert register_response.status_code == 200
+
+    person_payload = {
+        "tenant_id": "tenant_behavior",
+        "entity_type": "person",
+        "key_descriptor": descriptor,
+        "payload": {"email": "shadow.fox@example.com"},
+        "asset_label": "Shadow Fox",
+        "link_target": "asset::global::shadow-fox",
+    }
+    person_response = client.post("/ingest", json=person_payload)
+    assert person_response.status_code == 200
+
+    behavior_payload = {
+        "tenant_id": "tenant_behavior",
+        "entity_type": "behavior",
+        "key_descriptor": descriptor,
+        "payload": {"email": "shadow.fox@example.com"},
+        "asset_label": "Purchase: Phone",
+        "link_target": "behavior::tenant_behavior::purchase-001",
+        "behaviors": [
+            {"type": "purchase", "detail": "SKU-100", "timestamp": 1_700_000_123},
+        ],
+    }
+    behavior_response = client.post("/ingest", json=behavior_payload)
+    assert behavior_response.status_code == 200
+
+    network_response = client.get("/graph/network")
+    assert network_response.status_code == 200
+    network = network_response.json()
+
+    behavior_nodes = [node for node in network["nodes"] if node["type"] == "behavior"]
+    assert behavior_nodes, "Expected at least one behavior node in the network"
+    behavior_node = behavior_nodes[0]
+    assert behavior_node["behavior_count"] >= 1
+    assert behavior_node["behaviors"], "Behavior node should expose sampled events"
+
+    person_behavior_links = [
+        link
+        for link in network["links"]
+        if link["type"] == "PERSON::behavior" and link["target"] == behavior_node["id"]
+    ]
+    assert person_behavior_links, "Expected a PERSON::behavior link connecting to the behavior node"
+    metadata = person_behavior_links[0].get("metadata") or {}
+    assert "email" in (metadata.get("recipes") or [])
+    assert "purchase" in (metadata.get("behavior_types") or [])
+    assert "email" in (metadata.get("matched_fields") or [])
+    assert "shadow.fox@example.com" in (metadata.get("matched_values") or [])

@@ -271,7 +271,7 @@ const filterNetwork = (
       return;
     }
     const decorated: NetworkNode & { color?: string } = { ...node };
-    if (node.type !== "asset") {
+    if (node.type === "person") {
       const tenantColor = node.tenant_id ? tenantColors[node.tenant_id] : undefined;
       const fallbackColor = !tenantColor && Array.isArray(node.tenants) && node.tenants.length
         ? tenantColors[node.tenants[0]]

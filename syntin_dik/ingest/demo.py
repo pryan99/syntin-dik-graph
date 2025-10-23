@@ -33,6 +33,7 @@ class DemoRecord:
     recipes: Sequence[KeyRecipe] | None = None
     behaviors: Sequence[Mapping[str, str]] = ()
     tenant_anchors: Mapping[str, str] = field(default_factory=dict)
+    entity_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -405,10 +406,37 @@ def generate_demo_dataset(seed: int = 42) -> Sequence[TenantDataset]:
                     payload=payload,
                     link_target=f"asset::global::{identity.slug}",
                     recipes=recipes,
-                    behaviors=behaviors,
+                    behaviors=(),
                     tenant_anchors=tenant_anchor_map,
+                    entity_type=config.entity_type,
                 )
             )
+
+            for index, behavior in enumerate(behaviors):
+                behavior_payload = dict(payload)
+                behavior_type = behavior.get("type", "event")
+                behavior_detail = behavior.get("detail", "")
+                behavior_timestamp = behavior.get("timestamp")
+                behavior_payload["event_type"] = behavior_type
+                behavior_payload["event_detail"] = behavior_detail
+                if behavior_timestamp is not None:
+                    behavior_payload["event_timestamp"] = str(behavior_timestamp)
+                behavior_recipes = select_recipes(behavior_payload)
+                if not behavior_recipes:
+                    continue
+                behavior_label = f"{asset_label} :: {behavior_type}"
+                behavior_target = f"behavior::{config.tenant_id}::{identity.slug}::{index:02d}"
+                tenant_records[config.tenant_id].append(
+                    DemoRecord(
+                        asset_label=behavior_label,
+                        payload=behavior_payload,
+                        link_target=behavior_target,
+                        recipes=behavior_recipes,
+                        behaviors=(dict(behavior),),
+                        tenant_anchors={},
+                        entity_type="behavior",
+                    )
+                )
 
     datasets: List[TenantDataset] = []
     for config in TENANT_CONFIGS:
@@ -582,9 +610,10 @@ def load_demo_dataset(
             if not recipes:
                 continue
 
+            record_entity_type = record.entity_type or tenant.entity_type
             result: IngestionResult = service.ingest(
                 tenant_id=tenant.tenant_id,
-                entity_type=tenant.entity_type,
+                entity_type=record_entity_type,
                 key_descriptor=descriptor,
                 raw_payload=dict(record.payload),
                 recipes=recipes,
@@ -599,7 +628,7 @@ def load_demo_dataset(
 
             entry: Dict[str, object] = {
                 "tenant_id": tenant.tenant_id,
-                "entity_type": tenant.entity_type,
+                "entity_type": record_entity_type,
                 "asset_label": record.asset_label,
                 "link_target": record.link_target,
                 "recipes": [recipe.name for recipe in recipes],

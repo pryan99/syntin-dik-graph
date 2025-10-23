@@ -152,8 +152,16 @@
   background: var(--color-success);
 }
 
+.legend-swatch.behavior {
+  background: #f97316;
+}
+
 .legend-swatch.link {
   background: #6366f1;
+}
+
+.legend-swatch.behavior-link {
+  background: #fbbf24;
 }
 
 .legend-swatch.tenant {

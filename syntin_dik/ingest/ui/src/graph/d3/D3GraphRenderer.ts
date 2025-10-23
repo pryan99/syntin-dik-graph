@@ -6,7 +6,9 @@ import { colorForRecipe } from "@graph/colors";
 
 const ASSET_COLOR = "#0d9488";
 const PERSON_COLOR = "#2563eb";
+const BEHAVIOR_COLOR = "#f97316";
 const LINK_COLOR = "#6366f1";
+const BEHAVIOR_LINK_COLOR = "#fbbf24";
 
 type InsetNodeDatum = {
   entry: { recipe: string; value: string };
@@ -35,10 +37,22 @@ const dikPreview = (value: string) => {
 
 const isPersonNode = (node: NetworkNode) => node.type === "person";
 
-const linkStroke = (link: NetworkLink) => {
-  const recipe = toRecipeKey((link.metadata?.recipe as string | undefined) ?? null);
-  if (recipe) {
-    return "#f59e0b";
+const linkStroke = (link: NetworkLink & { type?: string }) => {
+  const metadata = link.metadata || {};
+  const linkType = link.type || link.link_type;
+  if (linkType === "PERSON::behavior") {
+    return BEHAVIOR_LINK_COLOR;
+  }
+  const primaryRecipe = toRecipeKey((metadata.recipe as string | undefined) ?? null);
+  if (primaryRecipe) {
+    return colorForRecipe(primaryRecipe);
+  }
+  const recipeList = Array.isArray(metadata.recipes) ? metadata.recipes : [];
+  if (recipeList.length) {
+    const fromList = toRecipeKey(recipeList[0] as string | undefined);
+    if (fromList) {
+      return colorForRecipe(fromList);
+    }
   }
   return LINK_COLOR;
 };
@@ -53,6 +67,9 @@ const nodeColor = (node: NetworkNode) => {
   }
   if (node.type === "person") {
     return PERSON_COLOR;
+  }
+  if (node.type === "behavior") {
+    return BEHAVIOR_COLOR;
   }
   return "#0f172a";
 };
@@ -78,7 +95,13 @@ export class D3GraphRenderer implements GraphRenderer {
   private insetNodes: InsetNodeDatum[] = [];
 
   private nodeRadius(node: NetworkNode): number {
-    return node.type === "asset" ? 24 : 20;
+    if (node.type === "asset") {
+      return 24;
+    }
+    if (node.type === "behavior") {
+      return 18;
+    }
+    return 20;
   }
 
   initialise(canvas: HTMLElement, graph: NetworkGraph, options?: GraphRendererOptions): void {
@@ -276,7 +299,15 @@ export class D3GraphRenderer implements GraphRenderer {
       .append("text")
       .attr("class", "graph-node-label")
       .attr("text-anchor", "middle")
-      .attr("dy", (d) => (d.type === "asset" ? 28 : 24))
+      .attr("dy", (d) => {
+        if (d.type === "asset") {
+          return 28;
+        }
+        if (d.type === "behavior") {
+          return 22;
+        }
+        return 24;
+      })
       .attr("fill", "#0f172a")
       .attr("font-size", 12)
       .text((d) => d.label || d.id.slice(0, 18));

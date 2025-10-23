@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
@@ -58,7 +58,7 @@ class IngestRequest(BaseModel):
         None,
         description="Optional human-friendly label for the asset represented by this payload.",
     )
-    behaviors: Optional[List[Dict[str, str]]] = Field(
+    behaviors: Optional[List[Dict[str, Any]]] = Field(
         None,
         description="Optional list of behavior events associated with the payload.",
     )
@@ -183,20 +183,36 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
     graph = summary.get("graph", {})
     links: List[Dict[str, object]] = []
 
-    # Asset nodes seeded from graph assets.
+    person_nodes: Dict[tuple[str, str], Dict[str, object]] = {}
+    person_edge_metadata: Dict[tuple[str, str], Dict[str, object]] = {}
+    person_dik_sets: Dict[str, Dict[str, set[str]]] = {}
+    person_attributes: Dict[str, Dict[str, set[str]]] = {}
+    person_attribute_index: Dict[tuple[str, str, str], set[str]] = {}
+    dik_value_to_persons: Dict[str, set[str]] = {}
+    behavior_nodes: Dict[str, Dict[str, object]] = {}
+    behavior_dik_sets: Dict[str, Dict[str, set[str]]] = {}
+    behavior_attributes: Dict[str, Dict[str, set[str]]] = {}
+    person_behavior_links_map: Dict[str, set[str]] = {}
+
+    # Seed asset nodes, skipping behavior-only link targets (handled later).
     for asset in graph.get("assets", []):
         link_target = asset.get("link_target")
         if not link_target:
             continue
-        labels = {source.get("asset_label") for source in asset.get("sources", []) if source.get("asset_label")}
+        source_types = {
+            source.get("entity_type")
+            for source in asset.get("sources", [])
+            if source.get("entity_type")
+        }
+        if source_types == {"behavior"}:
+            continue
+        labels = {
+            source.get("asset_label")
+            for source in asset.get("sources", [])
+            if source.get("asset_label")
+        }
         label = next(iter(labels), link_target.split("::")[-1])
-        entity_types = sorted(
-            {
-                source.get("entity_type")
-                for source in asset.get("sources", [])
-                if source.get("entity_type")
-            }
-        )
+        entity_types = sorted(source_types)
         nodes[link_target] = {
             "id": link_target,
             "label": label,
@@ -208,9 +224,6 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
             "behavior_count": 0,
             "behaviors": [],
         }
-
-    person_nodes: Dict[tuple[str, str], Dict[str, object]] = {}
-    person_edge_metadata: Dict[tuple[str, str], Dict[str, object]] = {}
 
     for tenant in summary.get("tenants", []):
         tenant_id = tenant.get("tenant_id")
@@ -232,6 +245,83 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
                 for behavior in behaviors
                 if isinstance(behavior, dict)
             ]
+            behavior_event_count = len(behaviors)
+            normalized_payload = record.get("normalized_payload") or {}
+
+            if record_entity_type == "behavior":
+                behavior_id = record.get("link_target")
+                if not behavior_id:
+                    behavior_id = f"behavior::{tenant_id}::{record_id or 'event'}"
+                behavior_node = behavior_nodes.get(behavior_id)
+
+                if behavior_node is None:
+                    label = asset_label
+                    if not label:
+                        if behavior_samples:
+                            primary_sample = behavior_samples[0]
+                            label = primary_sample.get("detail") or primary_sample.get("type")
+                        if not label:
+                            label = behavior_id.split("::")[-1]
+                    behavior_node = {
+                        "id": behavior_id,
+                        "label": label,
+                        "tenant_id": tenant_id,
+                        "tenants": set(filter(None, [tenant_id])),
+                        "recipes": set(recipes),
+                        "entity_types": set(filter(None, [record_entity_type])),
+                        "record_ids": set(filter(None, [record_id])),
+                        "record_count": 1,
+                        "behavior_count": behavior_event_count,
+                        "behavior_samples": list(behavior_samples[:12]),
+                        "behavior_types": {
+                            sample.get("type")
+                            for sample in behavior_samples
+                            if sample.get("type")
+                        },
+                        "dik_map": {},
+                    }
+                    behavior_nodes[behavior_id] = behavior_node
+                else:
+                    behavior_node["record_count"] += 1
+                    behavior_node["behavior_count"] += behavior_event_count
+                    behavior_node["recipes"].update(recipes)
+                    if record_entity_type:
+                        behavior_node.setdefault("entity_types", set()).add(record_entity_type)
+                    if tenant_id:
+                        behavior_node.setdefault("tenants", set()).add(tenant_id)
+                    if record_id:
+                        behavior_node.setdefault("record_ids", set()).add(record_id)
+                    if asset_label and not behavior_node.get("label"):
+                        behavior_node["label"] = asset_label
+                    samples = behavior_node.setdefault("behavior_samples", [])
+                    for sample in behavior_samples:
+                        if len(samples) >= 12:
+                            break
+                        samples.append(sample)
+                    behavior_types = behavior_node.setdefault("behavior_types", set())
+                    for sample in behavior_samples:
+                        event_type = sample.get("type")
+                        if event_type:
+                            behavior_types.add(event_type)
+
+                record_dik_map = record.get("dik_map") or {}
+                if record_dik_map:
+                    node_dik_map = behavior_node.setdefault("dik_map", {})
+                    for recipe_name, dik_value in record_dik_map.items():
+                        if not dik_value:
+                            continue
+                        values = node_dik_map.setdefault(recipe_name, set())
+                        values.add(dik_value)
+
+                if normalized_payload:
+                    attr_map = behavior_attributes.setdefault(behavior_id, {})
+                    for field, value in normalized_payload.items():
+                        if value is None:
+                            continue
+                        value_str = str(value)
+                        attr_map.setdefault(field, set()).add(value_str)
+                continue
+
             link_targets: set[str] = set()
             edge_targets = record.get("edge_targets") or {}
             for target in edge_targets.values():
@@ -272,6 +362,14 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
                     if record_entity_type:
                         node["entity_types"].add(record_entity_type)
                     node["behavior_count"] += len(behaviors)
+
+                attr_map = person_attributes.setdefault(node["id"], {})
+                for field, value in normalized_payload.items():
+                    if value is None:
+                        continue
+                    value_str = str(value)
+                    attr_map.setdefault(field, set()).add(value_str)
+                    person_attribute_index.setdefault((tenant_id, field, value_str), set()).add(node["id"])
 
                 record_dik_map = record.get("dik_map") or {}
                 if record_dik_map:
@@ -330,15 +428,28 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
             }
         )
         dik_map_raw = node.get("dik_map") or {}
+        dik_map_sets = {
+            recipe: set(values)
+            for recipe, values in dik_map_raw.items()
+        }
+        person_dik_sets[node["id"]] = dik_map_sets
+        for values in dik_map_sets.values():
+            for value in values:
+                dik_value_to_persons.setdefault(value, set()).add(node["id"])
+
         dik_map: Dict[str, List[str]] = {
             recipe: sorted(values)
-            for recipe, values in dik_map_raw.items()
+            for recipe, values in dik_map_sets.items()
         }
         dik_entries = [
             {"recipe": recipe, "value": value}
             for recipe, values in dik_map.items()
             for value in values
         ]
+        attribute_values = {
+            field: sorted(values)
+            for field, values in person_attributes.get(node["id"], {}).items()
+        }
 
         nodes[node["id"]] = {
             "id": node["id"],
@@ -356,6 +467,7 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
             "behavior_types": behavior_types,
             "dik_entries": dik_entries[:12],
             "dik_count": sum(len(values) for values in dik_map.values()),
+            "attribute_values": attribute_values,
         }
 
         asset_node = nodes.get(asset_ids[0]) if asset_ids else None
@@ -368,7 +480,7 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
     for (person_id, link_target), metadata in person_edge_metadata.items():
         recipes = sorted(metadata["recipes"])
         entity_types = sorted(metadata["entity_types"])
-        record_ids = sorted(metadata["record_ids"]) 
+        record_ids = sorted(metadata["record_ids"])
         behavior_samples = metadata.get("behavior_samples", [])
         links.append(
             {
@@ -386,6 +498,113 @@ def _network_from_summary(summary: Dict[str, object]) -> Dict[str, object]:
                 },
             }
         )
+
+    for behavior_id, raw in behavior_nodes.items():
+        dik_map_raw = raw.get("dik_map") or {}
+        dik_sets = {
+            recipe: set(values)
+            for recipe, values in dik_map_raw.items()
+        }
+        behavior_dik_sets[behavior_id] = dik_sets
+        dik_entries = [
+            {"recipe": recipe, "value": value}
+            for recipe, values in dik_sets.items()
+            for value in sorted(values)
+        ]
+        behavior_types = sorted(raw.get("behavior_types", set()))
+        behavior_samples = raw.get("behavior_samples", [])[:12]
+        attribute_values = {
+            field: sorted(values)
+            for field, values in behavior_attributes.get(behavior_id, {}).items()
+        }
+        nodes[behavior_id] = {
+            "id": behavior_id,
+            "label": raw.get("label") or behavior_id.split("::")[-1],
+            "type": "behavior",
+            "tenant_id": raw.get("tenant_id"),
+            "tenants": sorted(raw.get("tenants", set())),
+            "recipes": sorted(raw.get("recipes", set())),
+            "entity_types": sorted(raw.get("entity_types", set())),
+            "entity_type": "behavior",
+            "record_ids": sorted(raw.get("record_ids", set())),
+            "record_count": raw.get("record_count", 0),
+            "behavior_count": raw.get("behavior_count", 0),
+            "behaviors": behavior_samples,
+            "behavior_types": behavior_types,
+            "dik_entries": dik_entries[:12],
+            "dik_count": sum(len(values) for values in dik_sets.values()),
+            "attribute_values": attribute_values,
+        }
+
+    for behavior_id, dik_sets in behavior_dik_sets.items():
+        match_summary: Dict[str, Dict[str, set[str]]] = {}
+        for recipe, values in dik_sets.items():
+            for value in values:
+                for person_id in dik_value_to_persons.get(value, set()):
+                    bucket = match_summary.setdefault(
+                        person_id,
+                        {"recipes": set(), "diks": set(), "fields": set(), "values": set()},
+                    )
+                    bucket["recipes"].add(recipe)
+                    bucket["diks"].add(value)
+
+        raw = behavior_nodes[behavior_id]
+        attrs = behavior_attributes.get(behavior_id, {})
+        tenant_id = raw.get("tenant_id")
+        for field, values in attrs.items():
+            for value in values:
+                key = (tenant_id, field, value)
+                for person_id in person_attribute_index.get(key, set()):
+                    bucket = match_summary.setdefault(
+                        person_id,
+                        {"recipes": set(), "diks": set(), "fields": set(), "values": set()},
+                    )
+                    bucket["fields"].add(field)
+                    bucket["values"].add(value)
+                    bucket["recipes"].update(raw.get("recipes", set()))
+
+        if not match_summary:
+            continue
+
+        behavior_types = sorted(raw.get("behavior_types", set()))
+        behavior_samples = raw.get("behavior_samples", [])[:12]
+        record_ids = sorted(raw.get("record_ids", set()))
+        behavior_count = raw.get("behavior_count", 0)
+
+        for person_id, match_data in match_summary.items():
+            links.append(
+                {
+                    "source": person_id,
+                    "target": behavior_id,
+                    "type": "PERSON::behavior",
+                    "metadata": {
+                        "tenant_id": tenant_id,
+                        "recipes": sorted(match_data["recipes"]),
+                        "matched_diks": sorted(match_data["diks"]),
+                        "matched_fields": sorted(match_data["fields"]),
+                        "matched_values": sorted(match_data["values"]),
+                        "behavior_count": behavior_count,
+                        "behavior_types": behavior_types,
+                        "behavior_samples": behavior_samples,
+                        "record_ids": record_ids,
+                    },
+                }
+            )
+            person_behavior_links_map.setdefault(person_id, set()).add(behavior_id)
+            person_node = nodes.get(person_id)
+            if person_node:
+                node_behaviors = person_node.setdefault("behaviors", [])
+                for sample in behavior_samples:
+                    if len(node_behaviors) >= 12:
+                        break
+                    node_behaviors.append(sample)
+
+    for person_id, behavior_ids in person_behavior_links_map.items():
+        person_node = nodes.get(person_id)
+        if not person_node:
+            continue
+        existing = int(person_node.get("behavior_count") or 0)
+        person_node["behavior_count"] = existing + len(behavior_ids)
 
     return {"nodes": list(nodes.values()), "links": links}
 

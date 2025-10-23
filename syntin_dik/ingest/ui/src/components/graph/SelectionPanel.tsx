@@ -113,6 +113,79 @@ const PersonPanel = ({ node }: { node: FilteredGraph["nodes"][number] }) => (
   </div>
 );
 
+const BehaviorPanel = ({ node }: { node: FilteredGraph["nodes"][number] }) => {
+  const tenants = node.tenants && node.tenants.length ? node.tenants.join(", ") : node.tenant_id || "—";
+  const behaviorTypes = node.behavior_types && node.behavior_types.length ? node.behavior_types.join(", ") : "—";
+  const recipes = node.recipes && node.recipes.length ? node.recipes.join(", ") : "—";
+  const recordIds = Array.isArray(node.record_ids) ? node.record_ids : [];
+  const dikEntries = Array.isArray(node.dik_entries) ? node.dik_entries.slice(0, 6) : [];
+  const attributeEntries = Object.entries((node.attribute_values as Record<string, string[]> | undefined) || {});
+
+  return (
+    <div className="selection-stack">
+      <div>
+        <h3>{node.label || node.id}</h3>
+        <div className="meta-grid">
+          <span className="meta-item">
+            <strong>Tenant:</strong> {tenants}
+          </span>
+          <span className="meta-item">
+            <strong>Event Types:</strong> {behaviorTypes}
+          </span>
+          <span className="meta-item">
+            <strong>Recipes:</strong> {recipes}
+          </span>
+          <span className="meta-item">
+            <strong>Events:</strong> {node.behavior_count ?? "—"}
+          </span>
+        </div>
+      </div>
+      <section className="selection-section">
+        <h4>Behavior Samples</h4>
+        {renderBehaviorSamples(node.behavior_count, node.behaviors)}
+      </section>
+      <section className="selection-section">
+        <h4>Attributes</h4>
+        {attributeEntries.length ? (
+          <ul className="behavior-list">
+            {attributeEntries.map(([field, values]) => (
+              <li key={field}>
+                <strong>{field}:</strong> {values.join(", ")}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>No attribute values captured.</p>
+        )}
+      </section>
+      <section className="selection-section">
+        <h4>Matched DIKs</h4>
+        {dikEntries.length ? (
+          <ul className="behavior-list">
+            {dikEntries.map((entry, idx) => (
+              <li key={`${entry.recipe}-${idx}`}>
+                <code>{entry.value}</code> — {entry.recipe}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>No DIK matches recorded yet.</p>
+        )}
+      </section>
+      {recordIds.length ? (
+        <section className="selection-section">
+          <h4>Source Records</h4>
+          <ul>
+            {recordIds.slice(0, 6).map((recordId) => (
+              <li key={recordId}>{recordId}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </div>
+  );
+};
+
 export const SelectionPanel = ({ selectedNodeId, graph, summary }: SelectionPanelProps) => {
   if (!selectedNodeId) {
     return (
@@ -133,7 +206,13 @@ export const SelectionPanel = ({ selectedNodeId, graph, summary }: SelectionPane
 
   return (
     <aside className="selection-panel card card--elevated">
-      {node.type === "asset" ? <AssetPanel node={node} summary={summary} /> : <PersonPanel node={node} />}
+      {node.type === "asset" ? (
+        <AssetPanel node={node} summary={summary} />
+      ) : node.type === "behavior" ? (
+        <BehaviorPanel node={node} />
+      ) : (
+        <PersonPanel node={node} />
+      )}
     </aside>
   );
 };
